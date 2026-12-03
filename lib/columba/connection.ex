@@ -3,13 +3,13 @@ defmodule Columba.Connection do
 
   @behaviour :gen_statem
 
+  alias Columba.Backoff
   alias Columba.Service
   alias Mint.HTTP2
   alias Mint.HTTPError
   alias Mint.TransportError
 
   @reply_grace_ms 1_000
-  @max_doublings 16
 
   defstruct [
     :config,
@@ -134,7 +134,8 @@ defmodule Columba.Connection do
   end
 
   defp transition(:enter, _previous, :backoff, data) do
-    delay = backoff_ms(data.failures, data.config)
+    %{backoff_min: shortest, backoff_max: longest} = data.config
+    delay = Backoff.delay_ms(data.failures, shortest, longest)
 
     {:keep_state_and_data, [{:state_timeout, delay, :redial}]}
   end
@@ -361,18 +362,6 @@ defmodule Columba.Connection do
     {:ok, _closed} = HTTP2.close(mint)
 
     {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
-  end
-
-  # The first failure redials at once. Each further consecutive failure
-  # doubles the ceiling, and the wait is drawn from its upper half.
-  defp backoff_ms(failures, _config) when failures <= 1, do: 0
-
-  defp backoff_ms(failures, %{backoff_min: shortest, backoff_max: longest}) do
-    doublings = min(failures - 2, @max_doublings)
-    ceiling = min(shortest * Integer.pow(2, doublings), longest)
-    floor = div(ceiling, 2)
-
-    floor + :rand.uniform(ceiling - floor + 1) - 1
   end
 
   defp validate(data) do
