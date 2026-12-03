@@ -17,6 +17,30 @@ defmodule Columba.FCM.ServiceAccount do
   @type failure :: {:token_endpoint, cause :: term()}
 
   @doc """
+  Checks that `account` holds what `fetch/2` reads: `client_email`, an RSA
+  `private_key` and an http or https `token_uri`.
+
+  The messages leave the account's values out.
+  """
+  @spec validate(term()) :: :ok | {:error, String.t()}
+  def validate(%{"client_email" => email, "private_key" => pem, "token_uri" => token_uri})
+      when is_binary(email) and is_binary(pem) and is_binary(token_uri) do
+    with {:ok, key} <- JWS.key(pem),
+         true <- JWS.signs?(key, "RS256") do
+      token_uri
+      |> URI.parse()
+      |> located()
+    else
+      _unfit ->
+        {:error, "expected private_key to be the PEM text of an unencrypted RSA private key"}
+    end
+  end
+
+  def validate(_other) do
+    {:error, "expected a service account with client_email, private_key and token_uri"}
+  end
+
+  @doc """
   Exchanges a fresh assertion for an access token at the account's token URI.
 
   The exchange runs on its own connection, which is closed on return.
@@ -106,6 +130,13 @@ defmodule Columba.FCM.ServiceAccount do
   end
 
   def token_response(status, body), do: {:error, {:token_endpoint, status, body}}
+
+  defp located(%URI{scheme: scheme, host: host})
+       when scheme in ["https", "http"] and is_binary(host) and host != "" do
+    :ok
+  end
+
+  defp located(_uri), do: {:error, "expected token_uri to be an http or https URI"}
 
   defp scheme("https"), do: :https
   defp scheme("http"), do: :http

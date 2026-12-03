@@ -66,6 +66,65 @@ defmodule Columba.FCM.ServiceAccountTest do
     |> JSON.decode!()
   end
 
+  describe "validate/1" do
+    test "accepts a service account key file", %{account: account} do
+      assert ServiceAccount.validate(account) == :ok
+    end
+
+    test "accepts an http token URI", %{account: account} do
+      local = %{account | "token_uri" => "http://localhost:8080/token"}
+
+      assert ServiceAccount.validate(local) == :ok
+    end
+
+    for field <- ["client_email", "private_key", "token_uri"] do
+      test "refuses an account without #{field}", %{account: account} do
+        assert {:error, message} =
+                 account
+                 |> Map.delete(unquote(field))
+                 |> ServiceAccount.validate()
+
+        assert message =~ "client_email, private_key and token_uri"
+      end
+    end
+
+    test "refuses a term that is no map" do
+      assert {:error, message} = ServiceAccount.validate("service-account.json")
+      assert message =~ "client_email, private_key and token_uri"
+    end
+
+    test "refuses a private key that is no RSA key and leaves it out of the message", context do
+      ec = :public_key.generate_key({:namedCurve, :secp256r1})
+      entry = :public_key.pem_entry_encode(:PrivateKeyInfo, ec)
+      pem = :public_key.pem_encode([entry])
+
+      assert {:error, message} =
+               ServiceAccount.validate(%{context.account | "private_key" => pem})
+
+      assert message =~ "RSA private key"
+      refute message =~ "BEGIN PRIVATE KEY"
+    end
+
+    test "refuses a private key that is no PEM text", %{account: account} do
+      assert {:error, message} = ServiceAccount.validate(%{account | "private_key" => "secret"})
+      assert message =~ "RSA private key"
+      refute message =~ "secret"
+    end
+
+    for token_uri <- [
+          "oauth2.googleapis.com/token",
+          "ftp://oauth2.googleapis.com/token",
+          "https:///token"
+        ] do
+      test "refuses the token URI #{token_uri}", %{account: account} do
+        assert {:error, message} =
+                 ServiceAccount.validate(%{account | "token_uri" => unquote(token_uri)})
+
+        assert message =~ "token_uri"
+      end
+    end
+  end
+
   describe "assertion/2" do
     test "carries the documented header and claim set", %{account: account} do
       [header, claims, _signature] =
