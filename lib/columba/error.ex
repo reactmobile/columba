@@ -1,0 +1,46 @@
+defmodule Columba.Error do
+  @moduledoc """
+  A notification without a confirmed delivery to the push service.
+
+  `class` names what the sender does next:
+
+    * `:invalid_token` - the service reports the device token as invalid or
+      unregistered. The sender drops the token.
+    * `:rejected` - the service refused the notification or the credentials.
+      The same input fails the same way on a later attempt.
+    * `:unavailable` - the service did not process the notification. A later
+      attempt is safe.
+    * `:unconfirmed` - the notification went out on a connection and no verdict
+      came back. The device may still receive it.
+
+  `reason` is the service's error in snake case, or a local cause such as
+  `:timeout`. `:unrecognized` marks an error outside the service's documented
+  table.
+
+  `status` and `detail` hold the HTTP status and the service's own text.
+  `retry_after_ms` holds the wait the service names before another attempt.
+  `invalidated_at` holds the time APNs confirmed the token invalid.
+  """
+
+  @type class :: :invalid_token | :rejected | :unavailable | :unconfirmed
+
+  @type t :: %__MODULE__{
+          class: class(),
+          reason: atom(),
+          status: 100..599 | nil,
+          detail: String.t() | nil,
+          retry_after_ms: non_neg_integer() | nil,
+          invalidated_at: DateTime.t() | nil
+        }
+
+  defexception [:class, :reason, :status, :detail, :retry_after_ms, :invalidated_at]
+
+  @impl Exception
+  def message(%__MODULE__{status: nil, class: class, reason: reason}) do
+    "#{class}: #{reason}"
+  end
+
+  def message(%__MODULE__{class: class, reason: reason, status: status, detail: detail}) do
+    "#{class}: #{reason} (HTTP #{status}, #{detail})"
+  end
+end
