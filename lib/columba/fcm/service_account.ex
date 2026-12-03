@@ -15,6 +15,7 @@ defmodule Columba.FCM.ServiceAccount do
   @type t :: %{required(String.t()) => String.t()}
 
   @type refusal :: {:token_endpoint, 100..599, binary()}
+  @type ungranted :: {:token_endpoint, :ungranted, fields :: [String.t()]}
   @type failure :: {:token_endpoint, cause :: term()}
 
   @doc """
@@ -56,7 +57,7 @@ defmodule Columba.FCM.ServiceAccount do
   """
   @spec fetch(t(), keyword()) ::
           {:ok, authorization :: String.t(), expires_in_ms :: pos_integer()}
-          | {:error, refusal() | failure()}
+          | {:error, refusal() | ungranted() | failure()}
   def fetch(account, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
     protocols = Keyword.get(opts, :protocols, [:http1, :http2])
@@ -120,14 +121,18 @@ defmodule Columba.FCM.ServiceAccount do
   @doc """
   Reads the token endpoint's response as an `authorization` header value and
   the token's lifetime in milliseconds.
+
+  A status other than 200 comes back with its body. A 200 without a token and
+  an integer lifetime comes back as `:ungranted` with the names of the fields
+  it carried, and their values left out.
   """
   @spec token_response(100..599, binary()) ::
           {:ok, authorization :: String.t(), expires_in_ms :: pos_integer()}
-          | {:error, {:token_endpoint, 100..599, binary()}}
+          | {:error, refusal() | ungranted()}
   def token_response(200, body) do
     body
     |> JSON.decode()
-    |> granted(body)
+    |> granted()
   end
 
   def token_response(status, body), do: {:error, {:token_endpoint, status, body}}
@@ -213,10 +218,19 @@ defmodule Columba.FCM.ServiceAccount do
 
   defp header(_account), do: %{"alg" => "RS256", "typ" => "JWT"}
 
-  defp granted({:ok, %{"access_token" => token, "expires_in" => expires_in}}, _body)
+  defp granted({:ok, %{"access_token" => token, "expires_in" => expires_in}})
        when is_binary(token) and is_integer(expires_in) and expires_in > 0 do
     {:ok, "Bearer " <> token, :timer.seconds(expires_in)}
   end
 
-  defp granted(_ungranted, body), do: {:error, {:token_endpoint, 200, body}}
+  defp granted({:ok, %{} = answer}) do
+    fields =
+      answer
+      |> Map.keys()
+      |> Enum.sort()
+
+    {:error, {:token_endpoint, :ungranted, fields}}
+  end
+
+  defp granted(_undecoded), do: {:error, {:token_endpoint, :ungranted, []}}
 end

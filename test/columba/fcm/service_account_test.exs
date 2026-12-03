@@ -177,8 +177,30 @@ defmodule Columba.FCM.ServiceAccountTest do
                {:error, {:token_endpoint, 400, body}}
     end
 
-    test "returns the status and body of a 200 without a token" do
-      assert ServiceAccount.token_response(200, "{}") == {:error, {:token_endpoint, 200, "{}"}}
+    test "names the fields of a 200 without a token" do
+      assert ServiceAccount.token_response(200, "{}") ==
+               {:error, {:token_endpoint, :ungranted, []}}
+
+      assert ServiceAccount.token_response(200, ~s({"id_token":"eyJhbGciOiJSUzI1NiJ9"})) ==
+               {:error, {:token_endpoint, :ungranted, ["id_token"]}}
+    end
+
+    test "names the fields of a 200 whose token it leaves ungranted, without their values" do
+      body =
+        ~s({"expires_in":"3600","access_token":"1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M"})
+
+      assert ServiceAccount.token_response(200, body) ==
+               {:error, {:token_endpoint, :ungranted, ["access_token", "expires_in"]}}
+    end
+
+    test "leaves out a 200 body that is no JSON object" do
+      body = "access_token=1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M&expires_in=3600"
+
+      assert ServiceAccount.token_response(200, body) ==
+               {:error, {:token_endpoint, :ungranted, []}}
+
+      assert ServiceAccount.token_response(200, "[1]") ==
+               {:error, {:token_endpoint, :ungranted, []}}
     end
   end
 
