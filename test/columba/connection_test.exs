@@ -8,6 +8,8 @@ defmodule Columba.ConnectionTest do
     Map.merge(
       %{
         endpoint: {:http, "localhost", context.listener.port},
+        registry: context.registry,
+        slot: 1,
         tasks: context.tasks,
         transport_opts: [],
         connect_timeout: 1_000,
@@ -47,11 +49,13 @@ defmodule Columba.ConnectionTest do
     end)
   end
 
-  setup do
+  setup context do
     listener = ScriptedServer.listen()
     tasks = start_supervised!(Task.Supervisor)
+    registry = Module.concat(context.module, context.test)
+    start_supervised!({Registry, keys: :unique, name: registry})
 
-    %{listener: listener, tasks: tasks}
+    %{listener: listener, tasks: tasks, registry: registry}
   end
 
   describe "request/4 on a served connection" do
@@ -769,6 +773,80 @@ defmodule Columba.ConnectionTest do
       assert Task.await(slow) == {:ok, 200, [{"apns-id", "id-1"}], ""}
       assert ScriptedServer.next(peer, :closed) == nil
       assert is_pid(ScriptedServer.accept(context.listener))
+    end
+  end
+
+  describe "the registry entry" do
+    test "carries the status, load and stream capacity under the connection's slot", context do
+      connection = start_connection(context, slot: 3)
+      _peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 7])
+
+      wait_until(fn -> entry(context, 3) == {connection, {:ready, 0, 7}} end)
+    end
+
+    test "counts queued and in-flight requests as load", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
+      _first = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      _second = async_request(connection, "/3/device/bb")
+
+      wait_until(fn -> entry(context, 1) == {connection, {:ready, 2, 1}} end)
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1}} end)
+    end
+
+    test "follows a capacity the server raises", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
+      wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1}} end)
+
+      :ok = ScriptedServer.settings(peer, max_concurrent_streams: 1_000)
+
+      wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1_000}} end)
+    end
+
+    test "shows a connection without a socket as connecting or backing off", context do
+      :ok = :gen_tcp.close(context.listener.socket)
+      connection = start_connection(context, backoff_min: 500, backoff_max: 500)
+
+      wait_until(fn -> entry(context, 1) == {connection, {:backoff, 0, 0}} end)
+    end
+
+    test "shows an unacknowledged first ping as validating", context do
+      connection = start_connection(context)
+      _peer = ScriptedServer.accept(context.listener, auto_pong: false)
+
+      wait_until(fn -> entry(context, 1) == {connection, {:validating, 0, 100}} end)
+    end
+
+    test "shows a silent connection as idle", context do
+      connection = start_connection(context, validate_after: 50)
+      _peer = ScriptedServer.accept(context.listener)
+
+      wait_until(fn -> entry(context, 1) == {connection, {:idle, 0, 100}} end)
+    end
+
+    test "shows a connection finishing its streams as draining", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      _call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.goaway(peer, request.stream, :no_error)
+
+      wait_until(fn -> entry(context, 1) == {connection, {:draining, 1, 100}} end)
+    end
+  end
+
+  defp entry(context, slot) do
+    case Registry.lookup(context.registry, {:connection, slot}) do
+      [found] -> found
+      [] -> nil
     end
   end
 

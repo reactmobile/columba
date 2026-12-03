@@ -24,8 +24,19 @@ defmodule Columba.Connection do
     timeouts: 0
   ]
 
+  @typedoc """
+  What a connection publishes under `{:connection, slot}` in its registry:
+  its state, its queued plus in-flight requests, and the server's stream
+  limit.
+  """
+  @type entry ::
+          {:connecting | :backoff | :validating | :ready | :idle | :draining,
+           load :: non_neg_integer(), capacity :: non_neg_integer()}
+
   @type config :: %{
           endpoint: {:http | :https, String.t(), :inet.port_number()},
+          registry: Registry.registry(),
+          slot: pos_integer(),
           tasks: Supervisor.supervisor(),
           transport_opts: keyword(),
           connect_timeout: pos_integer(),
@@ -43,7 +54,9 @@ defmodule Columba.Connection do
           | {:error, :not_sent | :unconfirmed | :rejected, term()}
 
   @spec child_spec(config()) :: Supervisor.child_spec()
-  def child_spec(config), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [config]}}
+  def child_spec(config) do
+    %{id: {__MODULE__, config.slot}, start: {__MODULE__, :start_link, [config]}}
+  end
 
   @spec start_link(config()) :: :gen_statem.start_ret()
   def start_link(config), do: :gen_statem.start_link(__MODULE__, config, [])
@@ -99,51 +112,65 @@ defmodule Columba.Connection do
   def callback_mode, do: [:handle_event_function, :state_enter]
 
   @impl :gen_statem
-  def init(config), do: {:ok, :connecting, %__MODULE__{config: config}}
+  def init(config) do
+    Process.set_label({__MODULE__, config.registry, config.slot})
+    key = {:connection, config.slot}
+    {:ok, _owner} = Registry.register(config.registry, key, {:connecting, 0, 0})
+
+    {:ok, :connecting, %__MODULE__{config: config}}
+  end
 
   @impl :gen_statem
-  def handle_event(:enter, _previous, :connecting, data) do
+  def handle_event(type, content, state, data) do
+    published = entry(state, data)
+
+    type
+    |> transition(content, state, data)
+    |> publish(published, state, data)
+  end
+
+  defp transition(:enter, _previous, :connecting, data) do
     {:keep_state, %{data | connector: dial(data.config)}}
   end
 
-  def handle_event(:enter, _previous, :backoff, data) do
+  defp transition(:enter, _previous, :backoff, data) do
     delay = backoff_ms(data.failures, data.config)
 
     {:keep_state_and_data, [{:state_timeout, delay, :redial}]}
   end
 
-  def handle_event(:enter, _previous, :draining, data) do
+  defp transition(:enter, _previous, :draining, data) do
     {:keep_state_and_data, [{:state_timeout, data.config.drain_timeout, :undrained}]}
   end
 
-  def handle_event(:enter, _previous, :validating, data) do
+  defp transition(:enter, _previous, :validating, data) do
     {:keep_state_and_data, [{:state_timeout, data.config.ping_timeout, :unanswered}]}
   end
 
-  def handle_event(:enter, _previous, :ready, data) do
+  defp transition(:enter, _previous, :ready, data) do
     {:keep_state_and_data, silence_timers(data.config)}
   end
 
-  def handle_event(:enter, _previous, _state, _data), do: :keep_state_and_data
+  defp transition(:enter, _previous, _state, _data), do: :keep_state_and_data
 
-  def handle_event(:state_timeout, :unanswered, :validating, data) do
+  defp transition(:state_timeout, :unanswered, :validating, data) do
     lose(data, :ping_timeout, [])
   end
 
-  def handle_event({:timeout, :stale}, :stale, :ready, data), do: {:next_state, :idle, data}
+  defp transition({:timeout, :stale}, :stale, :ready, data), do: {:next_state, :idle, data}
 
-  def handle_event({:timeout, :stale}, :stale, _state, _data), do: :keep_state_and_data
+  defp transition({:timeout, :stale}, :stale, _state, _data), do: :keep_state_and_data
 
-  def handle_event({:timeout, :keepalive}, :keepalive, state, data)
-      when state in [:ready, :idle] do
+  defp transition({:timeout, :keepalive}, :keepalive, state, data)
+       when state in [:ready, :idle] do
     validate(data)
   end
 
-  def handle_event({:timeout, :keepalive}, :keepalive, _state, _data), do: :keep_state_and_data
+  defp transition({:timeout, :keepalive}, :keepalive, _state, _data), do: :keep_state_and_data
 
-  def handle_event(:internal, :validate, :idle, data), do: validate(data)
+  defp transition(:internal, :validate, :idle, data), do: validate(data)
 
-  def handle_event(:state_timeout, :undrained, :draining, data) do
+  defp transition(:state_timeout, :undrained, :draining, data) do
     Enum.each(data.streams, fn {_ref, stream} ->
       reply(stream.alias, {:error, :unconfirmed, :drain_timeout})
     end)
@@ -153,9 +180,9 @@ defmodule Columba.Connection do
     lose(%{data | streams: %{}}, :drain_timeout, cancelled)
   end
 
-  def handle_event(:state_timeout, :redial, :backoff, data), do: {:next_state, :connecting, data}
+  defp transition(:state_timeout, :redial, :backoff, data), do: {:next_state, :connecting, data}
 
-  def handle_event(:info, {ref, {:ok, mint}}, :connecting, %{connector: %Task{ref: ref}} = data) do
+  defp transition(:info, {ref, {:ok, mint}}, :connecting, %{connector: %Task{ref: ref}} = data) do
     Process.demonitor(ref, [:flush])
     opaque = :crypto.strong_rand_bytes(8)
 
@@ -168,38 +195,38 @@ defmodule Columba.Connection do
     end
   end
 
-  def handle_event(
-        :info,
-        {ref, {:error, _reason}},
-        :connecting,
-        %{connector: %Task{ref: ref}} = data
-      ) do
+  defp transition(
+         :info,
+         {ref, {:error, _reason}},
+         :connecting,
+         %{connector: %Task{ref: ref}} = data
+       ) do
     Process.demonitor(ref, [:flush])
 
     {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
   end
 
-  def handle_event(
-        :info,
-        {:DOWN, ref, :process, _pid, _reason},
-        :connecting,
-        %{connector: %Task{ref: ref}} = data
-      ) do
+  defp transition(
+         :info,
+         {:DOWN, ref, :process, _pid, _reason},
+         :connecting,
+         %{connector: %Task{ref: ref}} = data
+       ) do
     {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
   end
 
-  def handle_event(
-        :cast,
-        {:request, alias, _path, _headers, _body, _send_by, _reply_by},
-        :draining,
-        _data
-      ) do
+  defp transition(
+         :cast,
+         {:request, alias, _path, _headers, _body, _send_by, _reply_by},
+         :draining,
+         _data
+       ) do
     reply(alias, {:error, :not_sent, :draining})
 
     :keep_state_and_data
   end
 
-  def handle_event(:cast, {:request, alias, path, headers, body, send_by, reply_by}, state, data) do
+  defp transition(:cast, {:request, alias, path, headers, body, send_by, reply_by}, state, data) do
     queued = %{path: path, headers: headers, body: body, send_by: send_by, reply_by: reply_by}
 
     data = %{
@@ -213,7 +240,7 @@ defmodule Columba.Connection do
     {:keep_state, data, [expiry | next_actions(state)]}
   end
 
-  def handle_event({:timeout, {:send_by, alias}}, :expired, _state, data) do
+  defp transition({:timeout, {:send_by, alias}}, :expired, _state, data) do
     case Map.pop(data.queued, alias) do
       {nil, _queued} ->
         :keep_state_and_data
@@ -225,7 +252,7 @@ defmodule Columba.Connection do
     end
   end
 
-  def handle_event({:timeout, {:reply_by, ref}}, :expired, state, data) do
+  defp transition({:timeout, {:reply_by, ref}}, :expired, state, data) do
     case Map.pop(data.streams, ref) do
       {nil, _streams} ->
         :keep_state_and_data
@@ -239,17 +266,17 @@ defmodule Columba.Connection do
     end
   end
 
-  def handle_event(:internal, :flush, :ready, data) do
+  defp transition(:internal, :flush, :ready, data) do
     case flush(data, []) do
       {:ok, data, actions} -> {:keep_state, data, Enum.reverse(actions)}
       {:lost, data, actions, reason} -> lose(data, reason, actions)
     end
   end
 
-  def handle_event(:internal, :flush, _state, _data), do: :keep_state_and_data
+  defp transition(:internal, :flush, _state, _data), do: :keep_state_and_data
 
-  def handle_event(:info, message, state, data)
-      when state in [:validating, :ready, :idle, :draining] do
+  defp transition(:info, message, state, data)
+       when state in [:validating, :ready, :idle, :draining] do
     case HTTP2.stream(data.mint, message) do
       {:ok, mint, responses} ->
         heard = heard_actions(state, data.config)
@@ -269,7 +296,40 @@ defmodule Columba.Connection do
     end
   end
 
-  def handle_event(:info, _stale, _state, _data), do: :keep_state_and_data
+  defp transition(:info, _stale, _state, _data), do: :keep_state_and_data
+
+  defp publish(result, published, state, data) do
+    {state, data} = landing(result, state, data)
+    entry = entry(state, data)
+    :ok = republish(data.config, published, entry)
+
+    result
+  end
+
+  defp landing(:keep_state_and_data, state, data), do: {state, data}
+  defp landing({:keep_state_and_data, _actions}, state, data), do: {state, data}
+  defp landing({:keep_state, data}, state, _stale), do: {state, data}
+  defp landing({:keep_state, data, _actions}, state, _stale), do: {state, data}
+  defp landing({:next_state, state, data}, _left, _stale), do: {state, data}
+  defp landing({:next_state, state, data, _actions}, _left, _stale), do: {state, data}
+
+  defp republish(_config, entry, entry), do: :ok
+
+  defp republish(config, _published, entry) do
+    key = {:connection, config.slot}
+    {_new, _old} = Registry.update_value(config.registry, key, fn _published -> entry end)
+
+    :ok
+  end
+
+  defp entry(state, data) do
+    load = map_size(data.queued) + map_size(data.streams)
+
+    {state, load, capacity(data.mint)}
+  end
+
+  defp capacity(nil), do: 0
+  defp capacity(mint), do: HTTP2.get_server_setting(mint, :max_concurrent_streams)
 
   defp abandoned(alias) do
     Process.demonitor(alias, [:flush])
