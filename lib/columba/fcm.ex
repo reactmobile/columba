@@ -7,7 +7,46 @@ defmodule Columba.FCM do
 
   alias Columba.Error
   alias Columba.FCM.Notification
+  alias Columba.FCM.ServiceAccount
+  alias Columba.Options
+  alias Columba.Pool
   alias Columba.Receipt
+
+  @service_options [
+    name: [
+      type: :atom,
+      required: true,
+      doc: "The name `Columba.push/3` reaches the pool by."
+    ],
+    project: [
+      type: :string,
+      doc: "The Firebase project ID. A service account's `project_id` is the default."
+    ],
+    endpoint: [
+      type: {:custom, Options, :endpoint, []},
+      default: {:https, "fcm.googleapis.com", 443},
+      type_doc: "`{:https | :http, host, port}`",
+      doc: "The endpoint to dial."
+    ],
+    authentication: [
+      type: :any,
+      required: true,
+      type_doc: "`{:service_account, map | String.t()}` or `{:source, (-> term)}`",
+      doc: """
+      How the pool obtains its access token.
+
+        * `{:service_account, account}` exchanges a signed assertion for an
+          access token at the account's token URI. `account` is the service
+          account key file, as JSON text or as the decoded map.
+        * `{:source, fun}` calls `fun` for each token. It returns
+          `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`.
+      """
+    ]
+  ]
+
+  @tuning Options.tuning()
+  @options @service_options ++ @tuning
+  @schema NimbleOptions.new!(@options)
 
   @fcm_error "type.googleapis.com/google.firebase.fcm.v1.FcmError"
 
@@ -32,6 +71,30 @@ defmodule Columba.FCM do
     :third_party_auth_error,
     :third_party_permission_denied
   ]
+
+  @doc """
+  Returns the child spec of a pool of FCM connections.
+
+  ## Options
+
+  #{NimbleOptions.docs(@schema)}
+  """
+  @spec child_spec(keyword()) :: Supervisor.child_spec()
+  def child_spec(opts) do
+    opts
+    |> pool_config()
+    |> Pool.child_spec()
+  end
+
+  @doc """
+  Starts a pool of FCM connections with the options of `child_spec/1`.
+  """
+  @spec start_link(keyword()) :: Supervisor.on_start()
+  def start_link(opts) do
+    opts
+    |> pool_config()
+    |> Pool.start_link()
+  end
 
   @doc """
   Builds the `messages:send` request for one notification.
@@ -77,6 +140,77 @@ defmodule Columba.FCM do
     body
     |> JSON.decode()
     |> verdict(status, headers)
+  end
+
+  defp pool_config(opts) do
+    opts = NimbleOptions.validate!(opts, @schema)
+    endpoint = Keyword.fetch!(opts, :endpoint)
+    timeout = Keyword.fetch!(opts, :source_timeout)
+
+    {source, account_project} =
+      opts
+      |> Keyword.fetch!(:authentication)
+      |> credentials(timeout)
+
+    project =
+      opts
+      |> Keyword.get(:project, account_project)
+      |> project()
+
+    Options.pool_config(opts, %{
+      module: __MODULE__,
+      config: %{project: project},
+      endpoint: endpoint,
+      source: source,
+      transport_opts: []
+    })
+  end
+
+  defp project(project) when is_binary(project), do: project
+
+  defp project(_absent) do
+    raise ArgumentError, "expected the :project option or a service account with project_id"
+  end
+
+  # The messages leave the option's value out: it holds the private key.
+  defp credentials({:service_account, json}, timeout) when is_binary(json) do
+    json
+    |> JSON.decode()
+    |> decoded(timeout)
+  end
+
+  defp credentials({:service_account, account}, timeout) when is_map(account) do
+    exchange(account, timeout)
+  end
+
+  defp credentials({:source, source}, _timeout) when is_function(source, 0), do: {source, nil}
+
+  defp credentials(_other, _timeout) do
+    refuse("expected {:service_account, account} or {:source, fun}")
+  end
+
+  defp decoded({:ok, %{} = account}, timeout), do: exchange(account, timeout)
+
+  defp decoded(_other, _timeout) do
+    refuse("expected the service account text to hold a JSON object")
+  end
+
+  defp exchange(account, timeout) do
+    case ServiceAccount.validate(account) do
+      :ok ->
+        source = fn -> ServiceAccount.fetch(account, timeout: timeout) end
+        project = Map.get(account, "project_id")
+
+        {source, project}
+
+      {:error, expectation} ->
+        refuse(expectation)
+    end
+  end
+
+  @spec refuse(String.t()) :: no_return()
+  defp refuse(expectation) do
+    raise ArgumentError, "invalid value for :authentication option: " <> expectation
   end
 
   defp put_validate_only(body, true), do: Map.put(body, "validate_only", true)

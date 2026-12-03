@@ -3,6 +3,7 @@ defmodule Columba.FCM.ServiceAccountTest do
 
   alias Columba.FCM.ServiceAccount
   alias Columba.ScriptedServer
+  alias Columba.TokenEndpoint
 
   require Record
 
@@ -45,19 +46,6 @@ defmodule Columba.FCM.ServiceAccountTest do
     }
 
     %{key: key, account: account}
-  end
-
-  defp recv_http1(socket, received \\ "") do
-    {:ok, bytes} = :gen_tcp.recv(socket, 0, 1_000)
-    received = received <> bytes
-
-    with [head, body] <- String.split(received, "\r\n\r\n", parts: 2),
-         [_match, length] <- Regex.run(~r/content-length: (\d+)/i, head),
-         true <- byte_size(body) >= String.to_integer(length) do
-      received
-    else
-      _incomplete -> recv_http1(socket, received)
-    end
   end
 
   defp decode_segment(segment) do
@@ -232,14 +220,10 @@ defmodule Columba.FCM.ServiceAccountTest do
     end
 
     test "exchanges over HTTP/1 with a cleartext endpoint by default", %{account: account} do
-      loopback = [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}]
-      {:ok, listen_socket} = :gen_tcp.listen(0, loopback)
-      {:ok, port} = :inet.port(listen_socket)
-      local = %{account | "token_uri" => "http://localhost:#{port}/token"}
+      endpoint = TokenEndpoint.listen()
+      local = %{account | "token_uri" => TokenEndpoint.uri(endpoint)}
       fetch = Task.async(fn -> ServiceAccount.fetch(local) end)
-      {:ok, socket} = :gen_tcp.accept(listen_socket, 1_000)
-      request = recv_http1(socket)
-      length = byte_size(@granted)
+      request = TokenEndpoint.serve(endpoint, 200, @granted)
 
       assert String.starts_with?(request, "POST /token HTTP/1.1\r\n")
       assert request =~ "content-type: application/x-www-form-urlencoded\r\n"
@@ -247,18 +231,8 @@ defmodule Columba.FCM.ServiceAccountTest do
       assert request =~
                "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion="
 
-      :ok =
-        :gen_tcp.send(socket, [
-          "HTTP/1.1 200 OK\r\n",
-          "content-type: application/json; charset=UTF-8\r\n",
-          "content-length: #{length}\r\n\r\n",
-          @granted
-        ])
-
       assert Task.await(fetch) ==
                {:ok, "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M", 3_600_000}
-
-      assert :gen_tcp.recv(socket, 0, 1_000) == {:error, :closed}
     end
 
     test "returns the token endpoint's refusal", %{listener: listener, local: account} do
