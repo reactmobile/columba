@@ -15,6 +15,8 @@ defmodule Columba do
   @attempts_per_budget 3
   @first_pause_ms 25
   @longest_pause_ms 500
+  @default_max_concurrency 1_000
+  @batch_grace_ms 5_000
 
   @type notification :: Columba.APNS.Notification.t() | Columba.FCM.Notification.t()
 
@@ -22,6 +24,8 @@ defmodule Columba do
           {:timeout, pos_integer()}
           | {:attempt_timeout, pos_integer()}
           | {:delivery, :at_most_once | :at_least_once}
+
+  @type result :: {:ok, Receipt.t()} | {:error, Error.t()}
 
   @doc """
   Sends one notification through `pool` and waits for the service's verdict.
@@ -49,8 +53,50 @@ defmodule Columba do
 
   Raises `ArgumentError` when no pool runs under `pool`.
   """
-  @spec push(Pool.name(), notification(), [option()]) :: {:ok, Receipt.t()} | {:error, Error.t()}
+  @spec push(Pool.name(), notification(), [option()]) :: result()
   def push(pool, notification, opts \\ []) do
+    plan = plan(pool, opts)
+
+    deliver(notification, plan)
+  end
+
+  @doc """
+  Sends notifications through `pool` side by side and returns one result for
+  each, in their order.
+
+  The notifications share one budget: `:timeout` runs from the call for all
+  of them. A notification still waiting for its turn when the budget ends
+  returns `:unavailable`.
+
+  ## Options
+
+    * the options of `push/3`
+    * `:max_concurrency` - how many notifications are under way at once,
+      default `1_000`
+
+  A notification whose push exits returns an `:unconfirmed` error with
+  `reason: :exit` and what the push exited with in `detail`.
+
+  Raises `ArgumentError` when no pool runs under `pool`.
+  """
+  @spec push_many(Pool.name(), [notification()], [option() | {:max_concurrency, pos_integer()}]) ::
+          [result()]
+  def push_many(pool, notifications, opts \\ []) do
+    plan = plan(pool, opts)
+    timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
+    max_concurrency = Keyword.get(opts, :max_concurrency, @default_max_concurrency)
+
+    pool
+    |> Pool.tasks()
+    |> Task.Supervisor.async_stream_nolink(notifications, &deliver(&1, plan),
+      max_concurrency: max_concurrency,
+      timeout: timeout + @batch_grace_ms,
+      on_timeout: :kill_task
+    )
+    |> Enum.map(&outcome/1)
+  end
+
+  defp plan(pool, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
     attempt_share = div(timeout, @attempts_per_budget)
     attempt_timeout = Keyword.get(opts, :attempt_timeout, attempt_share)
@@ -58,17 +104,28 @@ defmodule Columba do
     static = Pool.config(pool)
     deadline = System.monotonic_time(:millisecond) + timeout
 
-    attempt(%{
+    %{
       pool: pool,
       static: static,
-      notification: notification,
       deadline: deadline,
       attempt_timeout: attempt_timeout,
       delivery: delivery,
       tried: [],
       attempt: 1,
       waited: 0
-    })
+    }
+  end
+
+  defp deliver(notification, plan) do
+    plan
+    |> Map.put(:notification, notification)
+    |> attempt()
+  end
+
+  defp outcome({:ok, result}), do: result
+
+  defp outcome({:exit, reason}) do
+    {:error, %Error{class: :unconfirmed, reason: :exit, detail: reason}}
   end
 
   defp attempt(%{static: %{authorized?: false}} = push), do: route(push, nil)

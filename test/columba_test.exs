@@ -198,6 +198,84 @@ defmodule ColumbaTest do
     end
   end
 
+  describe "push_many/3" do
+    defp addressed(suffix) do
+      device_token = "00fc13adff785122b4ad28809a3420982341241421348097878e577c991d" <> suffix
+
+      device_token
+      |> Notification.new("com.example.MyApp")
+      |> Notification.put_aps("alert", "Hello")
+    end
+
+    defp answer_by_path(peer, request) do
+      {":path", "/3/device/" <> device_token} = List.keyfind(request.headers, ":path", 0)
+      suffix = String.slice(device_token, -4, 4)
+      answer(peer, request.stream, suffix)
+    end
+
+    defp answer(peer, stream, "dead") do
+      body = ~s({"reason":"Unregistered","timestamp":1500000000000})
+
+      ScriptedServer.respond(peer, stream, 410, [], body)
+    end
+
+    defp answer(peer, stream, suffix) do
+      ScriptedServer.respond(peer, stream, 200, [{"apns-id", "id-" <> suffix}], "")
+    end
+
+    test "returns one result per notification, in their order", %{pool: pool} do
+      notifications = for suffix <- ["aaa1", "dead", "aaa3"], do: addressed(suffix)
+      push = Task.async(fn -> Columba.push_many(pool, notifications) end)
+
+      for _request <- 1..3 do
+        {peer, request} = next_request()
+        :ok = answer_by_path(peer, request)
+      end
+
+      assert [
+               {:ok, %Receipt{id: "id-aaa1"}},
+               {:error, %Error{class: :invalid_token, reason: :unregistered, status: 410}},
+               {:ok, %Receipt{id: "id-aaa3"}}
+             ] = Task.await(push)
+    end
+
+    test "returns an empty list for no notifications", %{pool: pool} do
+      assert Columba.push_many(pool, []) == []
+    end
+
+    test "holds every notification to one budget", %{pool: pool} do
+      notifications = for suffix <- ["aaa1", "aaa2"], do: addressed(suffix)
+      started_at = System.monotonic_time(:millisecond)
+
+      assert [
+               {:error, %Error{class: :unconfirmed, reason: :deadline}},
+               {:error, %Error{class: :unavailable, reason: :deadline}}
+             ] = Columba.push_many(pool, notifications, timeout: 300, max_concurrency: 1)
+
+      assert System.monotonic_time(:millisecond) - started_at < 1_000
+      {_peer, _unanswered} = next_request()
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    test "reports a notification whose push crashes and keeps the others", %{pool: pool} do
+      malformed = %Notification{device_token: nil}
+      push = Task.async(fn -> Columba.push_many(pool, [malformed, addressed("aaa2")]) end)
+      {peer, request} = next_request()
+      :ok = answer_by_path(peer, request)
+
+      assert [
+               {:error, %Error{class: :unconfirmed, reason: :exit, detail: {:badarg, _stack}}},
+               {:ok, %Receipt{id: "id-aaa2"}}
+             ] = Task.await(push)
+    end
+
+    test "raises for a pool that was never started" do
+      assert_raise ArgumentError, fn ->
+        Columba.push_many(ColumbaTest.NeverStarted, [notification()])
+      end
+    end
+  end
+
   describe "push/3 through a pool with a credential source" do
     setup context do
       listener = ScriptedServer.listen()
