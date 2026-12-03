@@ -6,6 +6,7 @@ defmodule Columba.Options do
 
   @connection_keys [
     :connect_timeout,
+    :send_timeout,
     :backoff_min,
     :backoff_max,
     :drain_timeout,
@@ -35,6 +36,14 @@ defmodule Columba.Options do
       type: :pos_integer,
       default: 10_000,
       doc: "How long a dial has for the TCP and TLS handshakes, in milliseconds."
+    ],
+    send_timeout: [
+      type: :pos_integer,
+      default: 5_000,
+      doc: """
+      How long a write may wait for the socket to take it, in milliseconds. At
+      the limit the connection closes, fails its requests and dials again.
+      """
     ],
     backoff_min: [
       type: :pos_integer,

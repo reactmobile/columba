@@ -26,7 +26,8 @@ defmodule Columba.PoolTest do
         ping_timeout: 1_000,
         ping_interval: 30_000,
         validate_after: 5_000,
-        max_consecutive_timeouts: 3
+        max_consecutive_timeouts: 3,
+        send_timeout: 1_000
       }
     }
 

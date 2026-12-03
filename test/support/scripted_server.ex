@@ -77,6 +77,7 @@ defmodule Columba.ScriptedServer do
     :replenish,
     :decode_table,
     :encode_table,
+    paused?: false,
     buffer: <<>>,
     preface?: false,
     streams: %{}
@@ -99,23 +100,26 @@ defmodule Columba.ScriptedServer do
 
     * `:tls` - `:ssl` server options. The listener then speaks TLS, offers
       `h2` and asks the client for a certificate.
+    * `:recbuf` - the receive buffer of every accepted socket, in bytes
   """
   @spec listen(:inet.port_number(), keyword()) :: listener()
   def listen(port \\ 0, opts \\ []) do
+    sized = Keyword.take(opts, [:recbuf])
+
     opts
     |> Keyword.get(:tls)
-    |> listen_on(port)
+    |> listen_on(port, sized)
   end
 
-  defp listen_on(nil, port) do
-    {:ok, socket} = :gen_tcp.listen(port, @listen_opts)
+  defp listen_on(nil, port, sized) do
+    {:ok, socket} = :gen_tcp.listen(port, @listen_opts ++ sized)
     {:ok, port} = :inet.port(socket)
 
     %{transport: :gen_tcp, socket: socket, port: port}
   end
 
-  defp listen_on(tls, port) do
-    {:ok, socket} = :ssl.listen(port, @listen_opts ++ @tls_opts ++ tls)
+  defp listen_on(tls, port, sized) do
+    {:ok, socket} = :ssl.listen(port, @listen_opts ++ sized ++ @tls_opts ++ tls)
     {:ok, {_address, port}} = :ssl.sockname(socket)
 
     %{transport: :ssl, socket: socket, port: port}
@@ -277,6 +281,19 @@ defmodule Columba.ScriptedServer do
   def auto_pong(peer, enabled?), do: GenServer.call(peer, {:auto_pong, enabled?})
 
   @doc """
+  Stops reading from the socket. What the client sends stays in the socket's
+  buffers until `resume/1`.
+  """
+  @spec pause(peer()) :: :ok | {:error, term()}
+  def pause(peer), do: GenServer.call(peer, :pause)
+
+  @doc """
+  Reads from the socket again after `pause/1`.
+  """
+  @spec resume(peer()) :: :ok | {:error, term()}
+  def resume(peer), do: GenServer.call(peer, :resume)
+
+  @doc """
   Closes the socket without sending GOAWAY.
   """
   @spec close(peer()) :: :ok
@@ -374,6 +391,16 @@ defmodule Columba.ScriptedServer do
 
   def handle_call({:auto_pong, enabled?}, _from, state) do
     {:reply, :ok, %{state | auto_pong: enabled?}}
+  end
+
+  def handle_call(:pause, _from, state) do
+    {:reply, passivate(state), %{state | paused?: true}}
+  end
+
+  def handle_call(:resume, _from, state) do
+    resumed = %{state | paused?: false}
+
+    {:reply, activate(resumed), resumed}
   end
 
   def handle_call(:close, _from, state) do
@@ -538,8 +565,12 @@ defmodule Columba.ScriptedServer do
     state
   end
 
+  defp activate(%{paused?: true}), do: :ok
   defp activate(%{transport: :gen_tcp, socket: socket}), do: :inet.setopts(socket, active: :once)
   defp activate(%{transport: :ssl, socket: socket}), do: :ssl.setopts(socket, active: :once)
+
+  defp passivate(%{transport: :gen_tcp, socket: socket}), do: :inet.setopts(socket, active: false)
+  defp passivate(%{transport: :ssl, socket: socket}), do: :ssl.setopts(socket, active: false)
 
   defp notify(state, kind, detail) do
     send(state.owner, {__MODULE__, self(), kind, detail})

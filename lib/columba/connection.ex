@@ -42,6 +42,7 @@ defmodule Columba.Connection do
           tasks: Supervisor.supervisor(),
           transport_opts: keyword(),
           connect_timeout: pos_integer(),
+          send_timeout: pos_integer(),
           backoff_min: pos_integer(),
           backoff_max: pos_integer(),
           drain_timeout: pos_integer(),
@@ -87,6 +88,9 @@ defmodule Columba.Connection do
 
   A connection that received nothing for `ping_interval` pings unprompted.
   A ping unanswered for `ping_timeout` counts as a lost connection.
+
+  A write the socket leaves blocked for `send_timeout` counts as a lost
+  connection, and the request being written is answered `:not_sent`.
 
   `max_consecutive_timeouts` requests reaching `reply_by` with no completed
   response between them recycle the connection: it finishes its other
@@ -350,7 +354,14 @@ defmodule Columba.Connection do
 
   defp dial(%{endpoint: {scheme, host, port}} = config) do
     owner = self()
-    transport_opts = Keyword.put(config.transport_opts, :timeout, config.connect_timeout)
+
+    transport_opts =
+      Keyword.merge(config.transport_opts,
+        timeout: config.connect_timeout,
+        send_timeout: config.send_timeout,
+        send_timeout_close: true
+      )
+
     opts = [mode: :passive, transport_opts: transport_opts]
 
     Task.Supervisor.async_nolink(config.tasks, fn ->

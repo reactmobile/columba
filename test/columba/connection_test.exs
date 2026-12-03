@@ -22,7 +22,8 @@ defmodule Columba.ConnectionTest do
         ping_timeout: 1_000,
         ping_interval: 30_000,
         validate_after: 5_000,
-        max_consecutive_timeouts: 3
+        max_consecutive_timeouts: 3,
+        send_timeout: 1_000
       },
       Map.new(overrides)
     )
@@ -365,6 +366,65 @@ defmodule Columba.ConnectionTest do
       :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
 
       assert {:ok, 200, [], ""} = Task.await(call)
+    end
+  end
+
+  describe "a peer that stops reading" do
+    @large_body_bytes 4_000_000
+
+    defp stalled_peer(listener) do
+      peer = ScriptedServer.accept(listener, settings: [initial_window_size: @large_body_bytes])
+      :ok = ScriptedServer.window_update(peer, 0, @large_body_bytes)
+      :ok = ScriptedServer.ping(peer, "windowed")
+      "windowed" = ScriptedServer.next(peer, :pong)
+      :ok = ScriptedServer.pause(peer)
+
+      peer
+    end
+
+    defp fill_socket(connection) do
+      body = String.duplicate("a", @large_body_bytes)
+      call = async_request(connection, "/3/device/large", body: body, reply_by: 5_000)
+      wait_until(fn -> map_size(data(connection).streams) == 1 end)
+
+      call
+    end
+
+    test "fails the write blocked for send_timeout and dials again", context do
+      listener = ScriptedServer.listen(0, recbuf: 4_096)
+      endpoint = {:http, "localhost", listener.port}
+      tuned = [endpoint: endpoint, send_timeout: 100, transport_opts: [sndbuf: 4_096]]
+      connection = start_connection(context, tuned)
+      _stalled = stalled_peer(listener)
+      in_flight = fill_socket(connection)
+      blocked = async_request(connection, "/3/device/aa")
+
+      assert Task.await(blocked) == {:error, :not_sent, {:send_failed, :timeout}}
+      assert Task.await(in_flight) == {:error, :unconfirmed, {:connection_lost, :timeout}}
+
+      peer = ScriptedServer.accept(listener)
+      call = async_request(connection, "/3/device/bb")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+
+    test "fails the write blocked for send_timeout over TLS", context do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server, recbuf: 4_096)
+      endpoint = {:https, "localhost", listener.port}
+      transport_opts = Keyword.put(pki.client, :sndbuf, 4_096)
+      tuned = [endpoint: endpoint, send_timeout: 100, transport_opts: transport_opts]
+      connection = start_connection(context, tuned)
+      _stalled = stalled_peer(listener)
+      in_flight = fill_socket(connection)
+      blocked = async_request(connection, "/3/device/aa")
+
+      assert Task.await(blocked) == {:error, :not_sent, {:send_failed, :timeout}}
+      assert Task.await(in_flight) == {:error, :unconfirmed, {:connection_lost, :timeout}}
+
+      _redialed = ScriptedServer.accept(listener)
     end
   end
 

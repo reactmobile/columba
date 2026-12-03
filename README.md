@@ -73,6 +73,7 @@ Both services take these.
 | `:name` | required | The atom `Columba.push/3` reaches the pool by. |
 | `:pool_size` | `2` | Connections kept open. |
 | `:connect_timeout` | `10_000` | Milliseconds a dial has for the TCP and TLS handshakes. |
+| `:send_timeout` | `5_000` | Milliseconds a write may wait for the socket to take it. At the limit the connection closes and dials again. |
 | `:validate_after` | `10_000` | Milliseconds of silence after which a connection counts as idle. An idle connection holds its next request until a PING is answered. |
 | `:ping_interval` | `60_000` | Milliseconds of silence after which a connection sends a PING unprompted. |
 | `:ping_timeout` | `5_000` | Milliseconds a PING may stay unanswered. At the limit the connection closes and dials again. |
@@ -228,6 +229,8 @@ Each connection is a state machine over one Mint HTTP/2 socket.
   streams the server accepted finish and dials again.
 - **Recycle.** `:max_consecutive_timeouts` unanswered requests in a row
   replace the connection.
+- **Writes.** A write the socket leaves blocked for `:send_timeout` closes
+  the connection. The request being written returns `:send_failed`.
 - **Backoff.** The first dial after a loss follows at once. Each later dial
   waits a random time in the upper half of a ceiling that doubles from
   `:backoff_min` to `:backoff_max`. A completed response resets the count.

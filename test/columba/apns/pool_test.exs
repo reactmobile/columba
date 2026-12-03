@@ -187,7 +187,8 @@ defmodule Columba.APNS.PoolTest do
                ping_timeout: 5_000,
                ping_interval: 60_000,
                validate_after: 10_000,
-               max_consecutive_timeouts: 3
+               max_consecutive_timeouts: 3,
+               send_timeout: 5_000
              }
     end
 
@@ -203,6 +204,7 @@ defmodule Columba.APNS.PoolTest do
         ping_interval: :infinity,
         validate_after: 2_500,
         max_consecutive_timeouts: 5,
+        send_timeout: 1_200,
         transport_opts: [nodelay: false, cacertfile: "/etc/ssl/certs/ca-certificates.crt"]
       ]
 
@@ -219,7 +221,8 @@ defmodule Columba.APNS.PoolTest do
                ping_timeout: 1_500,
                ping_interval: :infinity,
                validate_after: 2_500,
-               max_consecutive_timeouts: 5
+               max_consecutive_timeouts: 5,
+               send_timeout: 1_200
              } = config.connection
 
       assert Keyword.fetch!(config.connection.transport_opts, :nodelay) == false

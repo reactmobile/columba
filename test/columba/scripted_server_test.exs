@@ -269,6 +269,21 @@ defmodule Columba.ScriptedServerTest do
     assert %{body: ^body} = ScriptedServer.request(peer)
   end
 
+  test "pause/1 leaves the client's frames unread until resume/1", context do
+    %{listener: listener, conn: conn} = context
+    peer = ScriptedServer.accept(listener)
+    conn = open(conn)
+    :ok = ScriptedServer.pause(peer)
+
+    {:ok, _conn, _ref} = HTTP2.request(conn, "POST", "/3/device/aa", [], "{}")
+
+    refute ScriptedServer.next?(peer, :request, 100)
+
+    :ok = ScriptedServer.resume(peer)
+
+    assert %{body: "{}"} = ScriptedServer.request(peer)
+  end
+
   describe "over TLS" do
     setup do
       pki = TestPKI.generate()
