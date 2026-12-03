@@ -6,10 +6,58 @@ defmodule Columba.APNS do
   @behaviour Columba.Service
 
   alias Columba.APNS.Notification
+  alias Columba.APNS.ProviderToken
   alias Columba.Error
+  alias Columba.JWS
+  alias Columba.Options
+  alias Columba.Pool
   alias Columba.Receipt
 
   @server_error_retry_ms :timer.minutes(15)
+
+  # APNs rejects a provider token whose `iat` is more than one hour old. It
+  # reports an error for tokens replaced more often than once in 20 minutes.
+  @provider_token_lifetime_ms :timer.minutes(50)
+
+  @hosts %{production: "api.push.apple.com", development: "api.sandbox.push.apple.com"}
+
+  @service_options [
+    name: [
+      type: :atom,
+      required: true,
+      doc: "The name `Columba.push/3` reaches the pool by."
+    ],
+    environment: [
+      type: {:in, [:production, :development]},
+      default: :production,
+      doc: """
+      The APNs environment. `:production` dials `api.push.apple.com` and
+      `:development` dials `api.sandbox.push.apple.com`.
+      """
+    ],
+    endpoint: [
+      type: {:custom, Options, :endpoint, []},
+      type_doc: "`{:https | :http, host, port}`",
+      doc: "The endpoint to dial in place of the environment's host on port 443."
+    ],
+    authentication: [
+      type: :any,
+      required: true,
+      type_doc: "`{:token, keyword}`",
+      doc: """
+      How the pool authenticates to APNs.
+
+        * `{:token, key: pem, key_id: key_id, team_id: team_id}` signs
+          provider tokens. `:key` is the text of the `.p8` file, `:key_id`
+          the key's identifier and `:team_id` the developer team's
+          identifier.
+      """
+    ]
+  ]
+
+  @tuning Options.tuning()
+  @options @service_options ++ @tuning
+  @schema NimbleOptions.new!(@options)
 
   @reasons %{
     "BadCollapseId" => {:bad_collapse_id, :rejected},
@@ -45,6 +93,30 @@ defmodule Columba.APNS do
     "ServiceUnavailable" => {:service_unavailable, :unavailable},
     "Shutdown" => {:shutdown, :unavailable}
   }
+
+  @doc """
+  Returns the child spec of a pool of APNs connections.
+
+  ## Options
+
+  #{NimbleOptions.docs(@schema)}
+  """
+  @spec child_spec(keyword()) :: Supervisor.child_spec()
+  def child_spec(opts) do
+    opts
+    |> pool_config()
+    |> Pool.child_spec()
+  end
+
+  @doc """
+  Starts a pool of APNs connections with the options of `child_spec/1`.
+  """
+  @spec start_link(keyword()) :: Supervisor.on_start()
+  def start_link(opts) do
+    opts
+    |> pool_config()
+    |> Pool.start_link()
+  end
 
   @doc """
   Builds the request for one notification.
@@ -93,6 +165,72 @@ defmodule Columba.APNS do
     |> JSON.decode()
     |> verdict(status)
   end
+
+  defp pool_config(opts) do
+    opts = NimbleOptions.validate!(opts, @schema)
+    environment = Keyword.fetch!(opts, :environment)
+    host = Map.fetch!(@hosts, environment)
+    endpoint = Keyword.get(opts, :endpoint, {:https, host, 443})
+
+    source =
+      opts
+      |> Keyword.fetch!(:authentication)
+      |> source()
+
+    Options.pool_config(opts, %{
+      module: __MODULE__,
+      config: %{},
+      endpoint: endpoint,
+      source: source,
+      transport_opts: []
+    })
+  end
+
+  # The messages leave the option's value out: it holds the signing key.
+  defp source({:token, fields}) when is_list(fields) do
+    key_id = Keyword.get(fields, :key_id)
+    team_id = Keyword.get(fields, :team_id)
+
+    fields
+    |> Keyword.get(:key)
+    |> signing_key()
+    |> signer(key_id, team_id)
+  end
+
+  defp source(_other), do: refuse("expected {:token, keyword}")
+
+  defp signer({:ok, key}, key_id, team_id) when is_binary(key_id) and is_binary(team_id) do
+    fn ->
+      issued_at = System.os_time(:second)
+      token = ProviderToken.sign(key, key_id, team_id, issued_at)
+
+      {:ok, "bearer " <> token, @provider_token_lifetime_ms}
+    end
+  end
+
+  defp signer({:ok, _key}, _key_id, _team_id) do
+    refuse("expected :key_id and :team_id to be strings")
+  end
+
+  defp signer(:error, _key_id, _team_id) do
+    refuse("expected :key to be the PEM text of an unencrypted P-256 private key")
+  end
+
+  @spec refuse(String.t()) :: no_return()
+  defp refuse(expectation) do
+    raise ArgumentError, "invalid value for :authentication option: " <> expectation
+  end
+
+  defp signing_key(pem) when is_binary(pem) do
+    with {:ok, key} <- JWS.key(pem),
+         true <- JWS.signs?(key, "ES256") do
+      {:ok, key}
+    else
+      _unfit -> :error
+    end
+  end
+
+  defp signing_key(_absent), do: :error
 
   defp verdict({:ok, %{"reason" => wire} = decoded}, status) when is_binary(wire) do
     fallback = {:unrecognized, status_class(status)}

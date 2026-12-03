@@ -1,0 +1,240 @@
+defmodule Columba.APNS.PoolTest do
+  use ExUnit.Case, async: true
+
+  alias Columba.APNS
+  alias Columba.APNS.Notification
+  alias Columba.Receipt
+  alias Columba.ScriptedServer
+
+  require Record
+
+  Record.defrecordp(
+    :ec_private_key,
+    :ECPrivateKey,
+    Record.extract(:ECPrivateKey, from_lib: "public_key/include/public_key.hrl")
+  )
+
+  @device_token "00fc13adff785122b4ad28809a3420982341241421348097878e577c991de8f0"
+
+  setup_all do
+    key = :public_key.generate_key({:namedCurve, :secp256r1})
+    entry = :public_key.pem_entry_encode(:PrivateKeyInfo, key)
+    pem = :public_key.pem_encode([entry])
+
+    %{key: key, pem: pem}
+  end
+
+  setup context do
+    name = Module.concat(context.module, context.test)
+    token = {:token, key: context.pem, key_id: "ABC123DEFG", team_id: "DEF123GHIJ"}
+
+    %{name: name, opts: [name: name, authentication: token]}
+  end
+
+  defp pool_config(opts) do
+    %{start: {Columba.Pool, :start_link, [config]}} = APNS.child_spec(opts)
+
+    config
+  end
+
+  defp decode_segment(segment) do
+    segment
+    |> Base.url_decode64!(padding: false)
+    |> JSON.decode!()
+  end
+
+  describe "start_link/1 with token authentication" do
+    test "serves pushes that carry a signed provider token", context do
+      %{name: name, opts: opts, key: key} = context
+      listener = ScriptedServer.listen()
+      endpoint = {:http, "localhost", listener.port}
+      start_supervised!({APNS, opts ++ [endpoint: endpoint, pool_size: 1]})
+      peer = ScriptedServer.accept(listener)
+
+      notification =
+        @device_token
+        |> Notification.new("com.example.MyApp")
+        |> Notification.put_aps("alert", "Hello")
+
+      push = Task.async(fn -> Columba.push(name, notification) end)
+      request = ScriptedServer.request(peer)
+      {"authorization", "bearer " <> token} = List.keyfind(request.headers, "authorization", 0)
+      [header, claims, signature] = String.split(token, ".")
+
+      assert decode_segment(header) == %{"alg" => "ES256", "kid" => "ABC123DEFG"}
+      assert %{"iss" => "DEF123GHIJ", "iat" => issued_at} = decode_segment(claims)
+      assert_in_delta issued_at, System.os_time(:second), 5
+
+      <<r::unsigned-big-256, s::unsigned-big-256>> = Base.url_decode64!(signature, padding: false)
+      der = :public_key.der_encode(:"ECDSA-Sig-Value", {:"ECDSA-Sig-Value", r, s})
+      ec_private_key(parameters: parameters, publicKey: point) = key
+
+      assert :public_key.verify(
+               header <> "." <> claims,
+               :sha256,
+               der,
+               {{:ECPoint, point}, parameters}
+             )
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(push) == {:ok, %Receipt{id: "id-1"}}
+    end
+  end
+
+  describe "child_spec/1" do
+    test "is a supervisor identified by the pool name", %{name: name, opts: opts} do
+      assert %{id: {Columba.Pool, ^name}, type: :supervisor} = APNS.child_spec(opts)
+    end
+
+    test "dials the production host by default", %{opts: opts} do
+      assert pool_config(opts).connection.endpoint == {:https, "api.push.apple.com", 443}
+    end
+
+    test "dials the sandbox host for the development environment", %{opts: opts} do
+      config =
+        opts
+        |> Keyword.put(:environment, :development)
+        |> pool_config()
+
+      assert config.connection.endpoint == {:https, "api.sandbox.push.apple.com", 443}
+    end
+
+    test "endpoint replaces the environment's host", %{opts: opts} do
+      config =
+        opts
+        |> Keyword.put(:endpoint, {:https, "api.push.apple.com", 2197})
+        |> pool_config()
+
+      assert config.connection.endpoint == {:https, "api.push.apple.com", 2197}
+    end
+
+    test "applies the documented defaults", %{name: name, opts: opts} do
+      config = pool_config(opts)
+
+      assert %{name: ^name, service: APNS, service_config: %{}, size: 2} = config
+      assert %{source_timeout: 10_000} = config.authorization
+
+      assert config.connection == %{
+               endpoint: {:https, "api.push.apple.com", 443},
+               transport_opts: [nodelay: true],
+               connect_timeout: 10_000,
+               backoff_min: 500,
+               backoff_max: 30_000,
+               drain_timeout: 30_000,
+               ping_timeout: 5_000,
+               ping_interval: 60_000,
+               validate_after: 10_000,
+               max_consecutive_timeouts: 3
+             }
+    end
+
+    test "passes tuning options to the pool and its connections", %{opts: opts} do
+      tuned = [
+        pool_size: 6,
+        source_timeout: 2_000,
+        connect_timeout: 3_000,
+        backoff_min: 100,
+        backoff_max: 5_000,
+        drain_timeout: 4_000,
+        ping_timeout: 1_500,
+        ping_interval: :infinity,
+        validate_after: 2_500,
+        max_consecutive_timeouts: 5,
+        transport_opts: [nodelay: false, cacertfile: "/etc/ssl/certs/ca-certificates.crt"]
+      ]
+
+      config = pool_config(opts ++ tuned)
+
+      assert config.size == 6
+      assert config.authorization.source_timeout == 2_000
+
+      assert %{
+               connect_timeout: 3_000,
+               backoff_min: 100,
+               backoff_max: 5_000,
+               drain_timeout: 4_000,
+               ping_timeout: 1_500,
+               ping_interval: :infinity,
+               validate_after: 2_500,
+               max_consecutive_timeouts: 5
+             } = config.connection
+
+      assert Keyword.fetch!(config.connection.transport_opts, :nodelay) == false
+
+      assert Keyword.fetch!(config.connection.transport_opts, :cacertfile) ==
+               "/etc/ssl/certs/ca-certificates.crt"
+    end
+
+    test "the source signs a provider token with a fifty minute lifetime", %{opts: opts} do
+      assert {:ok, "bearer " <> token, 3_000_000} = pool_config(opts).authorization.source.()
+      assert [_header, _claims, _signature] = String.split(token, ".")
+    end
+
+    test "refuses options without a name", %{opts: opts} do
+      assert_raise NimbleOptions.ValidationError, ~r/required :name option not found/, fn ->
+        opts
+        |> Keyword.delete(:name)
+        |> APNS.child_spec()
+      end
+    end
+
+    test "refuses options without authentication", %{name: name} do
+      assert_raise NimbleOptions.ValidationError, ~r/required :authentication/, fn ->
+        APNS.child_spec(name: name)
+      end
+    end
+
+    test "refuses an unknown option", %{opts: opts} do
+      assert_raise NimbleOptions.ValidationError, ~r/unknown options \[:pool_sise\]/, fn ->
+        opts
+        |> Keyword.put(:pool_sise, 3)
+        |> APNS.child_spec()
+      end
+    end
+
+    test "refuses a malformed endpoint", %{opts: opts} do
+      assert_raise NimbleOptions.ValidationError, ~r/:endpoint/, fn ->
+        opts
+        |> Keyword.put(:endpoint, "api.push.apple.com")
+        |> APNS.child_spec()
+      end
+    end
+
+    test "refuses a key that is no P-256 private key and keeps it out of the message", context do
+      %{name: name} = context
+      rsa = :public_key.generate_key({:rsa, 2048, 65_537})
+      entry = :public_key.pem_entry_encode(:PrivateKeyInfo, rsa)
+      pem = :public_key.pem_encode([entry])
+      token = {:token, key: pem, key_id: "ABC123DEFG", team_id: "DEF123GHIJ"}
+
+      error =
+        assert_raise ArgumentError, ~r/:authentication option.*P-256/, fn ->
+          APNS.child_spec(name: name, authentication: token)
+        end
+
+      refute Exception.message(error) =~ "BEGIN PRIVATE KEY"
+      refute inspect(error) =~ "BEGIN PRIVATE KEY"
+    end
+
+    test "refuses token authentication without a key ID or team ID", context do
+      %{name: name, pem: pem} = context
+
+      assert_raise ArgumentError, ~r/:key_id and :team_id/, fn ->
+        APNS.child_spec(name: name, authentication: {:token, key: pem, key_id: "ABC123DEFG"})
+      end
+    end
+
+    test "refuses an authentication of another shape and keeps it out of the message", context do
+      %{name: name, pem: pem} = context
+
+      error =
+        assert_raise ArgumentError, ~r/expected \{:token, keyword\}/, fn ->
+          APNS.child_spec(name: name, authentication: {:token, pem})
+        end
+
+      refute Exception.message(error) =~ "BEGIN PRIVATE KEY"
+      refute inspect(error) =~ "BEGIN PRIVATE KEY"
+    end
+  end
+end

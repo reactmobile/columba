@@ -1,0 +1,168 @@
+defmodule Columba.Options do
+  @moduledoc false
+
+  alias Columba.Authorization
+  alias Columba.Pool
+
+  @connection_keys [
+    :connect_timeout,
+    :backoff_min,
+    :backoff_max,
+    :drain_timeout,
+    :ping_timeout,
+    :ping_interval,
+    :validate_after,
+    :max_consecutive_timeouts
+  ]
+
+  @base_transport_opts [nodelay: true]
+
+  @tuning [
+    pool_size: [
+      type: :pos_integer,
+      default: 2,
+      doc: "The number of connections the pool keeps open."
+    ],
+    source_timeout: [
+      type: :pos_integer,
+      default: 10_000,
+      doc: """
+      How long one run of the credential source may take, in milliseconds. A
+      run that reaches the limit is stopped and repeated after a backoff.
+      """
+    ],
+    connect_timeout: [
+      type: :pos_integer,
+      default: 10_000,
+      doc: "How long a dial has for the TCP and TLS handshakes, in milliseconds."
+    ],
+    backoff_min: [
+      type: :pos_integer,
+      default: 500,
+      doc: """
+      The ceiling of the wait before the second dial in a row, in milliseconds.
+      The first dial after a loss follows at once. Each further failure doubles
+      the ceiling.
+      """
+    ],
+    backoff_max: [
+      type: :pos_integer,
+      default: 30_000,
+      doc: "The largest ceiling of the wait between dials, in milliseconds."
+    ],
+    drain_timeout: [
+      type: :pos_integer,
+      default: 30_000,
+      doc: """
+      How long a connection that received GOAWAY waits for its open requests
+      before it closes, in milliseconds.
+      """
+    ],
+    ping_timeout: [
+      type: :pos_integer,
+      default: 5_000,
+      doc: """
+      How long a PING may stay unanswered, in milliseconds. At the limit the
+      connection closes, fails its requests and dials again.
+      """
+    ],
+    ping_interval: [
+      type: :timeout,
+      default: 60_000,
+      doc: """
+      How long a connection receives nothing before it sends a PING, in
+      milliseconds. `:infinity` turns the PING off.
+      """
+    ],
+    validate_after: [
+      type: :timeout,
+      default: 10_000,
+      doc: """
+      How long a connection receives nothing before it counts as idle, in
+      milliseconds. An idle connection holds its next request until a PING is
+      answered. `:infinity` turns the check off.
+      """
+    ],
+    max_consecutive_timeouts: [
+      type: :pos_integer,
+      default: 3,
+      doc: """
+      The number of requests in a row that may pass their deadline unanswered
+      before the connection is replaced.
+      """
+    ],
+    transport_opts: [
+      type: :keyword_list,
+      default: [],
+      doc: """
+      Options for the socket, as `Mint.HTTP2.connect/4` takes them under
+      `:transport_opts`. `nodelay: true` is set unless given here.
+      """
+    ]
+  ]
+
+  @typedoc """
+  What a service module supplies to its pool: itself, its request
+  configuration, the endpoint to dial, a credential source or `nil`, and
+  socket options.
+  """
+  @type service :: %{
+          module: module(),
+          config: map(),
+          endpoint: {:http | :https, String.t(), :inet.port_number()},
+          source: Authorization.source() | nil,
+          transport_opts: keyword()
+        }
+
+  @doc """
+  Returns the schema entries of the options every service takes.
+  """
+  @spec tuning() :: keyword()
+  def tuning, do: @tuning
+
+  @doc """
+  Validates an endpoint option.
+  """
+  @spec endpoint(term()) ::
+          {:ok, {:http | :https, String.t(), :inet.port_number()}} | {:error, String.t()}
+  def endpoint({scheme, host, port} = endpoint)
+      when scheme in [:https, :http] and is_binary(host) and port in 1..65_535 do
+    {:ok, endpoint}
+  end
+
+  def endpoint(_other), do: {:error, "expected {:https | :http, host, port}"}
+
+  @doc """
+  Builds a pool's configuration from validated options and its service.
+  """
+  @spec pool_config(keyword(), service()) :: Pool.config()
+  def pool_config(opts, service) do
+    given = Keyword.fetch!(opts, :transport_opts)
+
+    transport_opts =
+      @base_transport_opts
+      |> Keyword.merge(given)
+      |> Keyword.merge(service.transport_opts)
+
+    connection =
+      opts
+      |> Keyword.take(@connection_keys)
+      |> Map.new()
+      |> Map.merge(%{endpoint: service.endpoint, transport_opts: transport_opts})
+
+    %{
+      name: Keyword.fetch!(opts, :name),
+      service: service.module,
+      service_config: service.config,
+      authorization: authorization(service.source, opts),
+      size: Keyword.fetch!(opts, :pool_size),
+      connection: connection
+    }
+  end
+
+  defp authorization(nil, _opts), do: nil
+
+  defp authorization(source, opts) do
+    %{source: source, source_timeout: Keyword.fetch!(opts, :source_timeout)}
+  end
+end
