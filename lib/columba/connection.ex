@@ -5,6 +5,7 @@ defmodule Columba.Connection do
 
   alias Columba.Service
   alias Mint.HTTP2
+  alias Mint.HTTPError
   alias Mint.TransportError
 
   @reply_grace_ms 1_000
@@ -55,6 +56,10 @@ defmodule Columba.Connection do
   After GOAWAY the connection finishes the streams the server accepted. It
   answers `:not_sent` for the streams the server left unprocessed, for queued
   requests and for requests arriving meanwhile.
+
+  A request stays queued while the server's stream limit or the connection
+  flow-control window is exhausted. A request Mint refuses to encode is
+  answered `{:error, :rejected, reason}`.
   """
   @spec request(pid(), Service.request(), integer(), integer()) :: reply()
   def request(connection, {path, headers, body}, send_by, reply_by) do
@@ -374,10 +379,12 @@ defmodule Columba.Connection do
 
       {{:value, alias}, queue} ->
         {queued, remaining} = Map.pop(data.queued, alias)
-        data = %{data | queue: queue, queued: remaining}
+        popped = %{data | queue: queue, queued: remaining}
 
-        with {:ok, data, actions} <- post(data, alias, queued, actions, now) do
-          post_queued(data, actions, now)
+        case post(popped, alias, queued, actions, now) do
+          {:ok, data, actions} -> post_queued(data, actions, now)
+          {:full, mint} -> {:ok, %{data | mint: mint}, actions}
+          {:lost, _data, _actions, _reason} = lost -> lost
         end
     end
   end
@@ -389,11 +396,11 @@ defmodule Columba.Connection do
   end
 
   defp post(data, alias, queued, actions, _now) do
+    unqueued = {{:timeout, {:send_by, alias}}, :cancel}
+
     case HTTP2.request(data.mint, "POST", queued.path, queued.headers, queued.body) do
       {:ok, mint, ref} ->
         stream = %{alias: alias, status: nil, headers: [], body: []}
-
-        unqueued = {{:timeout, {:send_by, alias}}, :cancel}
         expiry = {{:timeout, {:reply_by, ref}}, queued.reply_by, :expired, [abs: true]}
         data = %{data | mint: mint, streams: Map.put(data.streams, ref, stream)}
 
@@ -402,8 +409,18 @@ defmodule Columba.Connection do
       {:error, mint, %TransportError{reason: reason}} ->
         reply(alias, {:error, :not_sent, {:send_failed, reason}})
 
-        {:lost, %{data | mint: mint}, [{{:timeout, {:send_by, alias}}, :cancel} | actions],
-         reason}
+        {:lost, %{data | mint: mint}, [unqueued | actions], reason}
+
+      {:error, mint, %HTTPError{reason: :too_many_concurrent_requests}} ->
+        {:full, mint}
+
+      {:error, mint, %HTTPError{reason: {:exceeds_window_size, :connection, _size}}} ->
+        {:full, mint}
+
+      {:error, mint, %HTTPError{reason: reason}} ->
+        reply(alias, {:error, :rejected, reason})
+
+        {:ok, %{data | mint: mint}, [unqueued | actions]}
     end
   end
 
@@ -464,6 +481,11 @@ defmodule Columba.Connection do
   end
 
   defp stream_error(:unprocessed), do: {:error, :not_sent, :goaway}
+
+  defp stream_error({:server_closed_request, :refused_stream}) do
+    {:error, :not_sent, :refused_stream}
+  end
+
   defp stream_error(reason), do: {:error, :unconfirmed, {:stream_error, reason}}
 
   defp reply(alias, reply), do: send(alias, {alias, reply})

@@ -470,6 +470,125 @@ defmodule Columba.ConnectionTest do
     end
   end
 
+  describe "a stream the server resets" do
+    setup context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+
+      %{connection: connection, peer: peer}
+    end
+
+    test "with REFUSED_STREAM is answered not_sent", %{connection: connection, peer: peer} do
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.reset(peer, request.stream, :refused_stream)
+
+      assert Task.await(call) == {:error, :not_sent, :refused_stream}
+    end
+
+    test "with another code is answered unconfirmed", %{connection: connection, peer: peer} do
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.reset(peer, request.stream, :internal_error)
+
+      assert Task.await(call) ==
+               {:error, :unconfirmed, {:stream_error, {:server_closed_request, :internal_error}}}
+    end
+
+    test "leaves the connection serving", %{connection: connection, peer: peer} do
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.reset(peer, request.stream, :refused_stream)
+      {:error, :not_sent, :refused_stream} = Task.await(call)
+
+      call = async_request(connection, "/3/device/bb")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+  end
+
+  describe "the server's stream limit" do
+    test "holds further requests queued until a stream finishes", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
+      first = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      second = async_request(connection, "/3/device/bb")
+
+      refute ScriptedServer.next?(peer, :request, 100)
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+      request = ScriptedServer.request(peer)
+
+      assert {":path", "/3/device/bb"} in request.headers
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-2"}], "")
+
+      assert Task.await(first) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+      assert Task.await(second) == {:ok, 200, [{"apns-id", "id-2"}], ""}
+    end
+
+    test "releases queued requests in order when the server raises it", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
+      _first = async_request(connection, "/3/device/aa")
+      _request = ScriptedServer.request(peer)
+      _second = async_request(connection, "/3/device/bb")
+      wait_until(fn -> map_size(data(connection).queued) == 1 end)
+      _third = async_request(connection, "/3/device/cc")
+      wait_until(fn -> map_size(data(connection).queued) == 2 end)
+
+      :ok = ScriptedServer.settings(peer, max_concurrent_streams: 1_000)
+
+      assert {":path", "/3/device/bb"} in ScriptedServer.request(peer).headers
+      assert {":path", "/3/device/cc"} in ScriptedServer.request(peer).headers
+    end
+
+    test "answers not_sent when a held request reaches send_by", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
+      _first = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      second = async_request(connection, "/3/device/bb", send_by: 50)
+
+      assert Task.await(second) == {:error, :not_sent, :deadline}
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      refute ScriptedServer.next?(peer, :request, 100)
+    end
+  end
+
+  describe "flow control" do
+    test "holds a request queued until the connection window reopens", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, replenish: false)
+      body = String.duplicate("a", 40_000)
+      _first = async_request(connection, "/3/device/aa", body: body)
+      %{body: ^body} = ScriptedServer.request(peer)
+      _second = async_request(connection, "/3/device/bb", body: body)
+
+      refute ScriptedServer.next?(peer, :request, 100)
+
+      :ok = ScriptedServer.window_update(peer, 0, 40_000)
+
+      assert %{body: ^body} = ScriptedServer.request(peer)
+    end
+
+    test "rejects a body larger than the server's stream window", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, settings: [initial_window_size: 10])
+      call = async_request(connection, "/3/device/aa", body: String.duplicate("a", 100))
+
+      assert Task.await(call) == {:error, :rejected, {:exceeds_window_size, :request, 10}}
+      refute ScriptedServer.next?(peer, :request, 100)
+    end
+  end
+
   defp state(connection) do
     {state, _data} = :sys.get_state(connection)
 

@@ -255,6 +255,12 @@ defmodule Columba.ScriptedServer do
     {:reply, :ok, %{state | socket: socket}}
   end
 
+  def handle_call(:close, _from, %{socket: nil} = state), do: {:reply, :ok, state}
+
+  def handle_call(_command, _from, %{socket: nil} = state) do
+    {:reply, {:error, :closed}, state}
+  end
+
   def handle_call({:respond, stream, status, headers, body}, _from, state) do
     {block, state} = header_block(state, status, headers)
     frames = response_frames(stream, block, body)

@@ -222,6 +222,14 @@ defmodule Columba.ScriptedServerTest do
     assert {_conn, %TransportError{reason: :closed}, []} = recv_until_error(conn)
   end
 
+  test "commands after close/1 report the closed socket", %{listener: listener} do
+    peer = ScriptedServer.accept(listener)
+    :ok = ScriptedServer.close(peer)
+
+    assert ScriptedServer.ping(peer, "abcdefgh") == {:error, :closed}
+    assert ScriptedServer.close(peer) == :ok
+  end
+
   test "reports the client closing the connection", %{listener: listener, conn: conn} do
     peer = ScriptedServer.accept(listener)
     conn = open(conn)
