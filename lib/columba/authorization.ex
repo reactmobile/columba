@@ -86,7 +86,7 @@ defmodule Columba.Authorization do
     {:keep_state_and_data, [{:state_timeout, delay, :refetch}]}
   end
 
-  def handle_event(:enter, _previous, :holding, _data), do: :keep_state_and_data
+  def handle_event(:enter, _previous, :current, _data), do: :keep_state_and_data
 
   def handle_event(:state_timeout, :refetch, :backoff, data), do: {:next_state, :fetching, data}
 
@@ -112,7 +112,7 @@ defmodule Columba.Authorization do
     expiry = {{:timeout, :expire}, lifetime, :expire}
     data = %{data | fetch: nil, failure: nil, waiters: MapSet.new(), failures: 0}
 
-    {:next_state, :holding, data, [refresh, expiry | answered]}
+    {:next_state, :current, data, [refresh, expiry | answered]}
   end
 
   def handle_event(:info, {ref, answer}, :fetching, %{fetch: %Task{ref: ref}} = data) do
@@ -131,7 +131,7 @@ defmodule Columba.Authorization do
     failed(data, {:exit, reason})
   end
 
-  def handle_event({:timeout, :refresh}, :refresh, :holding, data) do
+  def handle_event({:timeout, :refresh}, :refresh, :current, data) do
     {:next_state, :fetching, data}
   end
 
@@ -206,7 +206,7 @@ defmodule Columba.Authorization do
 
   defp since(started_at), do: System.monotonic_time() - started_at
 
-  # An answer outside the source contract may hold a credential.
+  # An answer outside the source contract may contain a credential.
   defp failure({:error, reason}), do: reason
   defp failure(_other), do: :bad_return
 

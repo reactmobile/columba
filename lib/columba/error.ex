@@ -17,14 +17,14 @@ defmodule Columba.Error do
   `:deadline` or `:connection_lost`. `:unrecognized` marks an error outside
   the service's documented table.
 
-  `status` and `detail` hold the HTTP status and the service's own text. For
-  a local cause `status` is `nil` and `detail` holds the cause in full.
+  `status` and `detail` are the HTTP status and the service's own text. For
+  a local cause `status` is `nil` and `detail` is the cause in full.
 
-  With `:no_authorization`, `detail` holds what the pool's credential source
+  With `:no_authorization`, `detail` is what the pool's credential source
   last failed with, or `nil` when the source is still running.
 
-  `retry_after_ms` holds the wait the service names before another attempt.
-  `invalidated_at` holds the time APNs confirmed the token invalid.
+  `retry_after_ms` is the wait the service names before another attempt.
+  `invalidated_at` is the time APNs confirmed the token invalid.
   """
 
   @type class :: :invalid_token | :rejected | :unavailable | :unconfirmed

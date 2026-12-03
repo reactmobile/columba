@@ -243,7 +243,7 @@ defmodule Columba.FCM.PoolTest do
       refute Exception.message(error) =~ "BEGIN PRIVATE KEY"
     end
 
-    test "refuses JSON text that holds no object", %{name: name} do
+    test "refuses JSON text that is no object", %{name: name} do
       assert_raise ArgumentError, ~r/JSON object/, fn ->
         FCM.child_spec(name: name, authentication: {:service_account, "[]"})
       end

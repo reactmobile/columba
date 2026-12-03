@@ -10,7 +10,7 @@ defmodule Columba.FCM.Notification do
     * `{:topic, name}` - a topic name, without the `/topics/` prefix.
     * `{:condition, expression}` - a condition over topics.
 
-  `message` holds the remaining `Message` fields under their JSON names, such
+  `message` carries the remaining `Message` fields under their JSON names, such
   as `"notification"`, `"data"`, `"android"` and `"apns"`.
 
   `validate_only` asks FCM to check the request without delivering it.

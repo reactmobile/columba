@@ -191,7 +191,7 @@ defmodule Columba.FCM do
     raise ArgumentError, "expected the :project option or a service account with project_id"
   end
 
-  # The messages leave the option's value out: it holds the private key.
+  # The messages leave the option's value out: it contains the private key.
   defp credentials({:service_account, json}, exchange_opts) when is_binary(json) do
     json
     |> JSON.decode()
@@ -213,7 +213,7 @@ defmodule Columba.FCM do
   defp decoded({:ok, %{} = account}, exchange_opts), do: exchange(account, exchange_opts)
 
   defp decoded(_other, _exchange_opts) do
-    refuse("expected the service account text to hold a JSON object")
+    refuse("expected the service account text to be a JSON object")
   end
 
   defp exchange(account, exchange_opts) do

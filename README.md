@@ -48,7 +48,7 @@ Supervisor.start_link(children, strategy: :one_for_one)
 | Value | Effect |
 |---|---|
 | `{:token, key: pem, key_id: id, team_id: id}` | Signs an ES256 provider token from the `.p8` key and sends it as `authorization: bearer …`. The pool replaces the token every 41 minutes 40 seconds. |
-| `{:certificate, ssl_options}` | Presents a TLS client certificate. `ssl_options` holds `:certfile` and `:keyfile`, `:cert` and `:key`, or `:certs_keys`, as `:ssl` takes them. |
+| `{:certificate, ssl_options}` | Presents a TLS client certificate. `ssl_options` contains `:certfile` and `:keyfile`, `:cert` and `:key`, or `:certs_keys`, as `:ssl` takes them. |
 
 `environment: :development` dials `api.sandbox.push.apple.com`. `:endpoint`
 takes `{:https, host, port}` and replaces the host, for example
@@ -74,7 +74,7 @@ Both services take these.
 | `:pool_size` | `2` | Connections kept open. |
 | `:connect_timeout` | `10_000` | Milliseconds a dial has for the TCP and TLS handshakes. |
 | `:send_timeout` | `5_000` | Milliseconds a write may wait for the socket to take it. At the limit the connection closes and dials again. |
-| `:validate_after` | `10_000` | Milliseconds of silence after which a connection counts as idle. An idle connection holds its next request until a PING is answered. |
+| `:validate_after` | `10_000` | Milliseconds of silence after which a connection counts as idle. An idle connection keeps its next request queued until a PING is answered. |
 | `:ping_interval` | `60_000` | Milliseconds of silence after which a connection sends a PING unprompted. |
 | `:ping_timeout` | `5_000` | Milliseconds a PING may stay unanswered. At the limit the connection closes and dials again. |
 | `:max_consecutive_timeouts` | `3` | Requests in a row that may pass their deadline unanswered before the connection is replaced. |
@@ -150,7 +150,7 @@ results = Columba.push_many(MyApp.APNS, notifications, timeout: 10_000, max_conc
 
 | Option | Default | Meaning |
 |---|---|---|
-| `:timeout` | `10_000` | The whole budget in milliseconds. `push_many/3` holds every notification to one budget counted from the call. |
+| `:timeout` | `10_000` | The whole budget in milliseconds. `push_many/3` runs every notification under one budget counted from the call. |
 | `:attempt_timeout` | a third of `:timeout` | Milliseconds one connection has to send the request. |
 | `:delivery` | `:at_most_once` | `:at_most_once` or `:at_least_once`. |
 | `:max_concurrency` | `1_000` | `push_many/3` only. Notifications under way at once. |
@@ -168,7 +168,7 @@ does next:
 |---|---|---|
 | `:invalid_token` | The service reports the device token as invalid or unregistered. | Drops the token. |
 | `:rejected` | The service refused the notification or the credentials. | Fixes the input. The same input fails the same way. |
-| `:unavailable` | The service did not process the notification. | Sends again later. `retry_after_ms` holds the wait the service names. |
+| `:unavailable` | The service did not process the notification. | Sends again later. `retry_after_ms` is the wait the service names. |
 | `:unconfirmed` | The request went out and no verdict came back. | Decides whether a duplicate is acceptable. The device may still receive it. |
 
 `reason` is the service's error in snake case (`:bad_device_token`,
@@ -178,10 +178,10 @@ does next:
 |---|---|---|
 | `:deadline` | `:unavailable` | No connection sent the request within the budget. |
 | `:deadline` | `:unconfirmed` | The request was sent and no reply arrived by its deadline. |
-| `:connection_lost` | `:unavailable` | The connection closed with the request queued. `detail` holds `{:connection_lost, cause}`. |
+| `:connection_lost` | `:unavailable` | The connection closed with the request queued. `detail` is `{:connection_lost, cause}`. |
 | `:connection_lost` | `:unconfirmed` | The connection closed with the request in flight. |
 | `:no_connection` | `:unavailable` | The pool has no connection registered. |
-| `:no_authorization` | `:unavailable` | The credential source produced no authorization within the budget. `detail` holds its last failure. |
+| `:no_authorization` | `:unavailable` | The credential source produced no authorization within the budget. `detail` is its last failure. |
 | `:goaway` | `:unavailable` | The server's GOAWAY left the request unprocessed. |
 | `:draining`, `:recycling` | `:unavailable` | The connection was closing and handed the request back unsent. |
 | `:refused_stream` | `:unavailable` | The server refused the stream before processing it. |
@@ -190,10 +190,10 @@ does next:
 | `:drain_timeout` | `:unconfirmed` | The request was in flight when a draining connection closed at `:drain_timeout`. |
 | `:connection_down`, `:unresponsive` | `:unconfirmed` | The connection process exited, or gave no answer by the deadline. |
 | `:max_header_list_size_exceeded`, `:exceeds_window_size` | `:rejected` | The request is larger than the server's HTTP/2 settings admit. |
-| `:exit` | `:unconfirmed` | A `push_many/3` task exited. `detail` holds what it exited with. |
+| `:exit` | `:unconfirmed` | A `push_many/3` task exited. `detail` is what it exited with. |
 | `:unrecognized` | by HTTP status | The service answered with an error outside its documented table. |
 
-`invalidated_at` holds the time APNs confirmed a token invalid, from the
+`invalidated_at` is the time APNs confirmed a token invalid, from the
 `timestamp` of a 410 response.
 
 ## Delivery

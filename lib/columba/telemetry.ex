@@ -22,7 +22,7 @@ defmodule Columba.Telemetry do
   or `Columba.FCM`.
 
   `:outcome` is `:ok` or the class of the push's `Columba.Error`. `:error`
-  holds that error, and `nil` after a delivery.
+  is that error, and `nil` after a delivery.
 
   `:attempts` counts the rounds the push took, the first one included. A round
   ends with a verdict, with a request no connection sent, or with no
@@ -161,7 +161,7 @@ defmodule Columba.Telemetry do
     seconds = div(metadata.lifetime, 1_000)
 
     Logger.info(fn ->
-      [authorization(metadata), " refreshed in ", ms(duration), " ms, held for #{seconds} s"]
+      [authorization(metadata), " refreshed in ", ms(duration), " ms, valid for #{seconds} s"]
     end)
   end
 

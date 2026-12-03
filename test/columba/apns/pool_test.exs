@@ -134,7 +134,7 @@ defmodule Columba.APNS.PoolTest do
              ]
     end
 
-    test "refuses certificate authentication that holds no certificate", %{name: name} do
+    test "refuses certificate authentication without a certificate", %{name: name} do
       key = {:ECPrivateKey, <<48, 119, 2, 1, 1>>}
 
       error =

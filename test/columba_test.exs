@@ -244,7 +244,7 @@ defmodule ColumbaTest do
       assert Columba.push_many(pool, []) == []
     end
 
-    test "holds every notification to one budget", %{pool: pool} do
+    test "runs every notification under one budget", %{pool: pool} do
       notifications = for suffix <- ["aaa1", "aaa2"], do: addressed(suffix)
       started_at = System.monotonic_time(:millisecond)
 

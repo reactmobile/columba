@@ -17,7 +17,7 @@ defmodule Columba.FCM.ServiceAccount do
   @type failure :: {:token_endpoint, cause :: term()}
 
   @doc """
-  Checks that `account` holds what `fetch/2` reads: `client_email`, an RSA
+  Checks that `account` has what `fetch/2` reads: `client_email`, an RSA
   `private_key` and an http or https `token_uri`.
 
   The messages leave the account's values out.

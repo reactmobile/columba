@@ -63,7 +63,7 @@ defmodule Columba.Pool do
   @spec tasks(name()) :: {:via, Registry, {name(), :tasks}}
   def tasks(name), do: {:via, Registry, {name, :tasks}}
 
-  # The registry holds every name and entry below it, and the task supervisor
+  # The registry stores every name and entry below it, and the task supervisor
   # runs the blocking calls of the processes after it. `:rest_for_one`
   # restarts those processes along with either one.
   @impl Supervisor

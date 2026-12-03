@@ -56,7 +56,7 @@ defmodule Columba.TelemetryTest do
     log = logged([:columba, :authorization, :refresh], %{duration: native(212)}, metadata)
 
     assert log =~ "[info]"
-    assert log =~ "Columba MyApp.FCM authorization refreshed in 212 ms, held for 3600 s"
+    assert log =~ "Columba MyApp.FCM authorization refreshed in 212 ms, valid for 3600 s"
   end
 
   test "logs a failed credential source as a warning" do

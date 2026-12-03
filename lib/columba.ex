@@ -2,7 +2,7 @@ defmodule Columba do
   @moduledoc """
   Push notification delivery to APNs and FCM over HTTP/2.
 
-  A pool holds the connections for one push credential. It starts under the
+  A pool keeps the connections for one push credential. It starts under the
   application's supervisor through `Columba.APNS` or `Columba.FCM`:
 
       children = [

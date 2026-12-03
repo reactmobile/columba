@@ -11,8 +11,8 @@ defmodule Columba.APNS do
        authentication: {:token, key: p8, key_id: "ABC123DEFG", team_id: "DEF123GHIJ"}}
 
   With `:token` authentication the pool signs an ES256 provider token and
-  sends it in the `authorization` header of every request. A token is held
-  for 50 minutes and replaced after 41 minutes 40 seconds.
+  sends it in the `authorization` header of every request. A token lasts 50
+  minutes and is replaced after 41 minutes 40 seconds.
 
   With `:certificate` authentication every connection presents a TLS client
   certificate, and requests carry no `authorization` header.
@@ -71,7 +71,7 @@ defmodule Columba.APNS do
           the key's identifier and `:team_id` the developer team's
           identifier.
         * `{:certificate, ssl_options}` presents a TLS client certificate.
-          `ssl_options` holds it the way `:ssl` takes it: `:certfile` and
+          `ssl_options` names it the way `:ssl` takes it: `:certfile` and
           `:keyfile`, `:cert` and `:key`, or `:certs_keys`.
       """
     ]
@@ -208,7 +208,7 @@ defmodule Columba.APNS do
     })
   end
 
-  # The messages leave the option's value out: it holds a private key.
+  # The messages leave the option's value out: it contains a private key.
   defp credentials({:token, fields}) when is_list(fields) do
     key_id = Keyword.get(fields, :key_id)
     team_id = Keyword.get(fields, :team_id)

@@ -295,7 +295,7 @@ defmodule Columba.AuthorizationTest do
       assert published(registry) == :error
     end
 
-    test "stays silent about expiry while a refreshed authorization is held", context do
+    test "stays silent about expiry while a refreshed authorization is current", context do
       %{registry: registry, config: config, telemetry: telemetry} = context
       start_supervised!({Authorization, config})
 

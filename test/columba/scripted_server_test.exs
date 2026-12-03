@@ -251,7 +251,7 @@ defmodule Columba.ScriptedServerTest do
     assert ScriptedServer.next?(peer, :request, 1_000)
   end
 
-  test "holds the connection window shut when replenish is off", context do
+  test "keeps the connection window shut when replenish is off", context do
     %{listener: listener, conn: conn} = context
     peer = ScriptedServer.accept(listener, replenish: false)
     body = String.duplicate("a", 40_000)

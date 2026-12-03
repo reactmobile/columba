@@ -40,7 +40,7 @@ defmodule Columba.RouterTest do
     assert Enum.sort(picks) == Enum.sort([first, second])
   end
 
-  test "pick/2 ranks the states that hold a request back" do
+  test "pick/2 ranks the states that delay a request" do
     ranked =
       [
         {:idle, 0, 100},

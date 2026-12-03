@@ -11,7 +11,7 @@ defmodule Columba.JWS do
   @type key :: :public_key.private_key()
 
   @doc """
-  Decodes PEM text that holds one unencrypted private key: PKCS #8 or SEC 1
+  Decodes PEM text that contains one unencrypted private key: PKCS #8 or SEC 1
   for EC keys, PKCS #8 or PKCS #1 for RSA keys.
   """
   @spec key(String.t()) :: {:ok, key()} | :error

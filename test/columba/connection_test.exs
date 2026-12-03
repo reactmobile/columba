@@ -132,7 +132,7 @@ defmodule Columba.ConnectionTest do
   end
 
   describe "a new connection" do
-    test "holds requests until the server acknowledges its first ping", context do
+    test "keeps requests queued until the server acknowledges its first ping", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener, auto_pong: false)
       call = async_request(connection, "/3/device/aa")
@@ -644,7 +644,7 @@ defmodule Columba.ConnectionTest do
   end
 
   describe "the server's stream limit" do
-    test "holds further requests queued until a stream finishes", context do
+    test "keeps further requests queued until a stream finishes", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
       first = async_request(connection, "/3/device/aa")
@@ -680,7 +680,7 @@ defmodule Columba.ConnectionTest do
       assert {":path", "/3/device/cc"} in ScriptedServer.request(peer).headers
     end
 
-    test "answers not_sent when a held request reaches send_by", context do
+    test "answers not_sent when a queued request reaches send_by", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
       _first = async_request(connection, "/3/device/aa")
@@ -696,7 +696,7 @@ defmodule Columba.ConnectionTest do
   end
 
   describe "flow control" do
-    test "holds a request queued until the connection window reopens", context do
+    test "keeps a request queued until the connection window reopens", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener, replenish: false)
       body = String.duplicate("a", 40_000)

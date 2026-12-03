@@ -13,9 +13,9 @@ defmodule Columba.TestPKI do
   @doc """
   Generates both chains.
 
-  `server` holds the `:ssl` options of a server that trusts the client's
-  root: `:cert`, `:key` and `:cacerts`. `client` holds the same for a client
-  that trusts the server's root.
+  `server` is the `:ssl` options of a server that trusts the client's root:
+  `:cert`, `:key` and `:cacerts`. `client` is the same for a client that
+  trusts the server's root.
   """
   @spec generate() :: t()
   def generate do

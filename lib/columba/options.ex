@@ -91,8 +91,8 @@ defmodule Columba.Options do
       default: 10_000,
       doc: """
       How long a connection receives nothing before it counts as idle, in
-      milliseconds. An idle connection holds its next request until a PING is
-      answered. `:infinity` turns the check off.
+      milliseconds. An idle connection keeps its next request queued until a
+      PING is answered. `:infinity` turns the check off.
       """
     ],
     max_consecutive_timeouts: [

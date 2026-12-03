@@ -13,7 +13,7 @@ defmodule Columba.Eventually do
   def wait_until(condition, attempts \\ 400)
 
   def wait_until(_condition, 0) do
-    raise ExUnit.AssertionError, message: "the awaited condition never held"
+    raise ExUnit.AssertionError, message: "the awaited condition never came true"
   end
 
   def wait_until(condition, attempts) do
