@@ -76,9 +76,13 @@ defmodule Columba do
   defp attempt(push) do
     case Authorization.fetch(push.pool, push.deadline) do
       {:ok, authorization} -> route(push, authorization)
-      {:error, :deadline} -> {:error, %Error{class: :unavailable, reason: :no_authorization}}
+      {:error, {:deadline, failure}} -> {:error, unauthorized(failure)}
       {:error, :down} -> again(push, %Error{class: :unavailable, reason: :no_authorization}, 0)
     end
+  end
+
+  defp unauthorized(failure) do
+    %Error{class: :unavailable, reason: :no_authorization, detail: failure}
   end
 
   defp route(push, authorization) do

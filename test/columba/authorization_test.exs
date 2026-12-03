@@ -96,7 +96,61 @@ defmodule Columba.AuthorizationTest do
     start_supervised!({Authorization, config})
     _unanswered = next_source()
 
-    assert Authorization.fetch(registry, from_now(50)) == {:error, :deadline}
+    assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, nil}}
+  end
+
+  test "fetch/2 reports the source's last failure at the deadline", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+    refusal = {:token_endpoint, 400, ~s({"error":"invalid_grant"})}
+
+    answer({:error, refusal})
+    _unanswered = next_source()
+
+    assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, refusal}}
+  end
+
+  test "fetch/2 reports a crashed source as an exit", %{registry: registry, config: config} do
+    start_supervised!({Authorization, config})
+    task = next_source()
+
+    send(task, :crash)
+    _unanswered = next_source()
+
+    assert {:error, {:deadline, {:exit, {%RuntimeError{message: "the source crashed"}, _stack}}}} =
+             Authorization.fetch(registry, from_now(50))
+  end
+
+  test "fetch/2 reports a stopped source as a source timeout", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, %{config | source_timeout: 30}})
+    _stopped = next_source()
+    _unanswered = next_source()
+
+    assert Authorization.fetch(registry, from_now(10)) == {:error, {:deadline, :source_timeout}}
+  end
+
+  test "fetch/2 reports an answer outside the source contract without its content", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+
+    answer({:ok, "Bearer without-a-lifetime"})
+    _unanswered = next_source()
+
+    assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, :bad_return}}
+  end
+
+  test "forgets the last failure once the source succeeds", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+
+    answer({:error, :unreachable})
+    answer({:ok, "bearer second", 150})
+    wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
+    _unanswered = next_source()
+    wait_until(fn -> published(registry) == :error end)
+
+    assert Authorization.fetch(registry, from_now(20)) == {:error, {:deadline, nil}}
   end
 
   test "fetch/2 returns the down error when no authorization process runs", context do
@@ -128,7 +182,7 @@ defmodule Columba.AuthorizationTest do
     wait_until(fn -> published(registry) == :error end)
 
     assert System.monotonic_time(:millisecond) - first_at >= 595
-    assert Authorization.fetch(registry, from_now(20)) == {:error, :deadline}
+    assert Authorization.fetch(registry, from_now(20)) == {:error, {:deadline, :unreachable}}
   end
 
   test "asks a failing source again, waiting longer each time", context do

@@ -20,6 +20,9 @@ defmodule Columba.Error do
   `status` and `detail` hold the HTTP status and the service's own text. For
   a local cause `status` is `nil` and `detail` holds the cause in full.
 
+  With `:no_authorization`, `detail` holds what the pool's credential source
+  last failed with, or `nil` when the source is still running.
+
   `retry_after_ms` holds the wait the service names before another attempt.
   `invalidated_at` holds the time APNs confirmed the token invalid.
   """
@@ -30,7 +33,7 @@ defmodule Columba.Error do
           class: class(),
           reason: atom(),
           status: 100..599 | nil,
-          detail: String.t() | tuple() | nil,
+          detail: term(),
           retry_after_ms: non_neg_integer() | nil,
           invalidated_at: DateTime.t() | nil
         }

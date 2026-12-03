@@ -248,10 +248,20 @@ defmodule ColumbaTest do
     end
 
     test "returns unavailable when no authorization arrives by the timeout", context do
-      assert {:error, %Error{class: :unavailable, reason: :no_authorization}} =
+      assert {:error, %Error{class: :unavailable, reason: :no_authorization, detail: nil}} =
                Columba.push(context.authorized, notification(), timeout: 100)
 
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    test "returns the source's failure when no authorization arrives by the timeout", context do
+      %{authorized: pool, source: source} = context
+      refusal = {:token_endpoint, 400, ~s({"error":"invalid_grant"})}
+      send(source, {:answer, {:error, refusal}})
+      assert_receive {:source, _retry}, 1_000
+
+      assert {:error, %Error{class: :unavailable, reason: :no_authorization, detail: ^refusal}} =
+               Columba.push(pool, notification(), timeout: 100)
     end
   end
 

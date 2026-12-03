@@ -7,7 +7,7 @@ defmodule Columba.Authorization do
 
   @reply_grace_ms 1_000
 
-  defstruct [:config, :fetch, waiters: MapSet.new(), failures: 0]
+  defstruct [:config, :fetch, :failure, waiters: MapSet.new(), failures: 0]
 
   @typedoc """
   Produces an `authorization` header value and how long the service accepts
@@ -35,8 +35,17 @@ defmodule Columba.Authorization do
 
   The value is read from the registry. While none is published the caller
   waits for the next one until `deadline`, a monotonic time in milliseconds.
+
+  `{:error, {:deadline, failure}}` carries what the source last failed with:
+
+    * `reason` from an `{:error, reason}` answer
+    * `{:exit, reason}` for a source that crashed
+    * `:source_timeout` for a source stopped at `source_timeout`
+    * `:bad_return` for any other answer
+    * `nil` while no run has failed since the last authorization
   """
-  @spec fetch(Registry.registry(), integer()) :: {:ok, String.t()} | {:error, :deadline | :down}
+  @spec fetch(Registry.registry(), integer()) ::
+          {:ok, String.t()} | {:error, {:deadline, failure :: term()} | :down}
   def fetch(registry, deadline) do
     case Registry.meta(registry, :authorization) do
       {:ok, authorization} ->
@@ -82,7 +91,7 @@ defmodule Columba.Authorization do
   def handle_event(:state_timeout, :overrun, :fetching, data) do
     _unused = Task.shutdown(data.fetch, :brutal_kill)
 
-    {:next_state, :backoff, %{data | fetch: nil, failures: data.failures + 1}}
+    failed(data, :source_timeout)
   end
 
   def handle_event(
@@ -98,24 +107,25 @@ defmodule Columba.Authorization do
     answered = for alias <- data.waiters, do: {{:timeout, {:await, alias}}, :cancel}
     refresh = {{:timeout, :refresh}, div(lifetime * 5, 6), :refresh}
     expiry = {{:timeout, :expire}, lifetime, :expire}
-    data = %{data | fetch: nil, waiters: MapSet.new(), failures: 0}
+    data = %{data | fetch: nil, failure: nil, waiters: MapSet.new(), failures: 0}
 
     {:next_state, :holding, data, [refresh, expiry | answered]}
   end
 
-  def handle_event(:info, {ref, _failure}, :fetching, %{fetch: %Task{ref: ref}} = data) do
+  def handle_event(:info, {ref, answer}, :fetching, %{fetch: %Task{ref: ref}} = data) do
     Process.demonitor(ref, [:flush])
+    failure = failure(answer)
 
-    {:next_state, :backoff, %{data | fetch: nil, failures: data.failures + 1}}
+    failed(data, failure)
   end
 
   def handle_event(
         :info,
-        {:DOWN, ref, :process, _pid, _reason},
+        {:DOWN, ref, :process, _pid, reason},
         :fetching,
         %{fetch: %Task{ref: ref}} = data
       ) do
-    {:next_state, :backoff, %{data | fetch: nil, failures: data.failures + 1}}
+    failed(data, {:exit, reason})
   end
 
   def handle_event({:timeout, :refresh}, :refresh, :holding, data) do
@@ -143,7 +153,7 @@ defmodule Columba.Authorization do
   end
 
   def handle_event({:timeout, {:await, alias}}, :expired, _state, data) do
-    reply(alias, {:error, :deadline})
+    reply(alias, {:error, {:deadline, data.failure}})
 
     {:keep_state, %{data | waiters: MapSet.delete(data.waiters, alias)}}
   end
@@ -172,9 +182,17 @@ defmodule Columba.Authorization do
     receive do
       {^alias, reply} -> reply
     after
-      0 -> {:error, :deadline}
+      0 -> {:error, {:deadline, nil}}
     end
   end
+
+  defp failed(data, failure) do
+    {:next_state, :backoff, %{data | fetch: nil, failure: failure, failures: data.failures + 1}}
+  end
+
+  # An answer outside the source contract may hold a credential.
+  defp failure({:error, reason}), do: reason
+  defp failure(_other), do: :bad_return
 
   defp reply(alias, reply), do: send(alias, {alias, reply})
 end
