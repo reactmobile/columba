@@ -197,6 +197,34 @@ defmodule ColumbaTest do
     test "raises for a pool that was never started" do
       assert_raise ArgumentError, fn -> Columba.push(ColumbaTest.NeverStarted, notification()) end
     end
+
+    test "raises for an option it has no use for and posts nothing", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError, ~r/unknown options \[:time_out\]/, fn ->
+        Columba.push(pool, notification(), time_out: 5_000, timeout: 100)
+      end
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    for timeout <- [:infinity, 0, -1, 1.5] do
+      test "raises for a timeout of #{inspect(timeout)}", %{pool: pool} do
+        assert_raise NimbleOptions.ValidationError, ~r/invalid value for :timeout option/, fn ->
+          Columba.push(pool, notification(), timeout: unquote(timeout))
+        end
+      end
+    end
+
+    test "raises for an attempt_timeout of zero", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError,
+                   ~r/invalid value for :attempt_timeout option/,
+                   fn -> Columba.push(pool, notification(), attempt_timeout: 0, timeout: 100) end
+    end
+
+    test "raises for a delivery mode outside the two", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError, ~r/invalid value for :delivery option/, fn ->
+        Columba.push(pool, notification(), delivery: :exactly_once, timeout: 100)
+      end
+    end
   end
 
   describe "push_many/3" do
@@ -273,6 +301,18 @@ defmodule ColumbaTest do
     test "raises for a pool that was never started" do
       assert_raise ArgumentError, fn ->
         Columba.push_many(ColumbaTest.NeverStarted, [notification()])
+      end
+    end
+
+    test "raises for a max_concurrency of zero", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError,
+                   ~r/invalid value for :max_concurrency option/,
+                   fn -> Columba.push_many(pool, [notification()], max_concurrency: 0) end
+    end
+
+    test "raises for an option it has no use for", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError, ~r/unknown options \[:time_out\]/, fn ->
+        Columba.push_many(pool, [notification()], time_out: 5_000, timeout: 100)
       end
     end
   end

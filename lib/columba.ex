@@ -40,12 +40,41 @@ defmodule Columba do
   alias Columba.Receipt
   alias Columba.Router
 
-  @default_timeout_ms 10_000
   @attempts_per_budget 3
   @first_pause_ms 25
   @longest_pause_ms 500
-  @default_max_concurrency 1_000
   @batch_grace_ms 5_000
+
+  @push_options [
+    timeout: [
+      type: :pos_integer,
+      default: 10_000,
+      doc: "The whole budget in milliseconds."
+    ],
+    attempt_timeout: [
+      type: :pos_integer,
+      doc: """
+      How long one connection has to send the request, in milliseconds. The
+      default is a third of `:timeout`.
+      """
+    ],
+    delivery: [
+      type: {:in, [:at_most_once, :at_least_once]},
+      default: :at_most_once,
+      doc: "Whether a request that was sent may be sent again."
+    ]
+  ]
+
+  @batch_options [
+    max_concurrency: [
+      type: :pos_integer,
+      default: 1_000,
+      doc: "How many notifications are under way at once."
+    ]
+  ]
+
+  @push_schema NimbleOptions.new!(@push_options)
+  @push_many_schema NimbleOptions.new!(@push_options ++ @batch_options)
 
   @typedoc "The name a pool runs under, its `:name` option."
   @type pool :: atom()
@@ -64,10 +93,7 @@ defmodule Columba do
 
   ## Options
 
-    * `:timeout` - the whole budget in milliseconds, default `10_000`
-    * `:attempt_timeout` - how long one connection has to send the request in
-      milliseconds, default a third of `:timeout`
-    * `:delivery` - `:at_most_once` (default) or `:at_least_once`
+  #{NimbleOptions.docs(@push_schema)}
 
   A request left unsent by one connection goes to another while the budget
   lasts, then returns `:unavailable`.
@@ -83,10 +109,12 @@ defmodule Columba do
   posted again while the wait fits the budget. Each further wait is at least
   twice the one before it.
 
-  Raises `ArgumentError` when no pool runs under `pool`.
+  Raises `ArgumentError` when no pool runs under `pool`, and
+  `NimbleOptions.ValidationError` for an option outside the list above.
   """
   @spec push(pool(), notification(), [option()]) :: result()
   def push(pool, notification, opts \\ []) do
+    opts = NimbleOptions.validate!(opts, @push_schema)
     plan = plan(pool, opts)
 
     deliver(notification, plan)
@@ -102,21 +130,21 @@ defmodule Columba do
 
   ## Options
 
-    * the options of `push/3`
-    * `:max_concurrency` - how many notifications are under way at once,
-      default `1_000`
+  #{NimbleOptions.docs(@push_many_schema)}
 
   A notification whose push exits returns an `:unconfirmed` error with
   `reason: :exit` and what the push exited with in `detail`.
 
-  Raises `ArgumentError` when no pool runs under `pool`.
+  Raises `ArgumentError` when no pool runs under `pool`, and
+  `NimbleOptions.ValidationError` for an option outside the list above.
   """
   @spec push_many(pool(), [notification()], [option() | {:max_concurrency, pos_integer()}]) ::
           [result()]
   def push_many(pool, notifications, opts \\ []) do
+    opts = NimbleOptions.validate!(opts, @push_many_schema)
     plan = plan(pool, opts)
-    timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
-    max_concurrency = Keyword.get(opts, :max_concurrency, @default_max_concurrency)
+    timeout = Keyword.fetch!(opts, :timeout)
+    max_concurrency = Keyword.fetch!(opts, :max_concurrency)
 
     pool
     |> Pool.tasks()
@@ -129,10 +157,11 @@ defmodule Columba do
   end
 
   defp plan(pool, opts) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
-    attempt_share = div(timeout, @attempts_per_budget)
+    timeout = Keyword.fetch!(opts, :timeout)
+    third = div(timeout, @attempts_per_budget)
+    attempt_share = max(third, 1)
     attempt_timeout = Keyword.get(opts, :attempt_timeout, attempt_share)
-    delivery = Keyword.get(opts, :delivery, :at_most_once)
+    delivery = Keyword.fetch!(opts, :delivery)
     static = Pool.config(pool)
     deadline = System.monotonic_time(:millisecond) + timeout
 

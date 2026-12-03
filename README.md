@@ -155,6 +155,9 @@ results = Columba.push_many(MyApp.APNS, notifications, timeout: 10_000, max_conc
 | `:delivery` | `:at_most_once` | `:at_most_once` or `:at_least_once`. |
 | `:max_concurrency` | `1_000` | `push_many/3` only. Notifications under way at once. |
 
+An option outside this table, or a value outside its type, raises
+`NimbleOptions.ValidationError`.
+
 ## Results
 
 `{:ok, %Columba.Receipt{id: id}}` means the service accepted the
