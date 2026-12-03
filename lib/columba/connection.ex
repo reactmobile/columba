@@ -38,7 +38,10 @@ defmodule Columba.Connection do
   @doc """
   Posts one request and waits for its reply.
 
-  `send_by` and `reply_by` are monotonic times in milliseconds.
+  `send_by` and `reply_by` are monotonic times in milliseconds. A request
+  still queued at `send_by` is answered `{:error, :not_sent, :deadline}`. A
+  request in flight at `reply_by` is cancelled and answered
+  `{:error, :unconfirmed, :deadline}`.
   """
   @spec request(pid(), Service.request(), integer(), integer()) :: reply()
   def request(connection, {path, headers, body}, send_by, reply_by) do
@@ -90,19 +93,49 @@ defmodule Columba.Connection do
         queued: Map.put(data.queued, alias, queued)
     }
 
-    {:keep_state, data, flush_actions(state)}
+    expiry = {{:timeout, {:send_by, alias}}, send_by, :expired, [abs: true]}
+
+    {:keep_state, data, [expiry | flush_actions(state)]}
   end
 
-  def handle_event(:internal, :flush, :ready, data), do: {:keep_state, flush(data)}
+  def handle_event({:timeout, {:send_by, alias}}, :expired, _state, data) do
+    case Map.pop(data.queued, alias) do
+      {nil, _queued} ->
+        :keep_state_and_data
+
+      {_request, queued} ->
+        reply(alias, {:error, :not_sent, :deadline})
+
+        {:keep_state, %{data | queue: :queue.delete(alias, data.queue), queued: queued}}
+    end
+  end
+
+  def handle_event({:timeout, {:reply_by, ref}}, :expired, _state, data) do
+    case Map.pop(data.streams, ref) do
+      {nil, _streams} ->
+        :keep_state_and_data
+
+      {stream, streams} ->
+        reply(stream.alias, {:error, :unconfirmed, :deadline})
+
+        {:keep_state, %{data | mint: cancel(data.mint, ref), streams: streams}}
+    end
+  end
+
+  def handle_event(:internal, :flush, :ready, data) do
+    {data, actions} = flush(data, [])
+
+    {:keep_state, data, actions}
+  end
 
   def handle_event(:internal, :flush, _state, _data), do: :keep_state_and_data
 
   def handle_event(:info, message, state, data) when state in [:validating, :ready] do
     case HTTP2.stream(data.mint, message) do
       {:ok, mint, responses} ->
-        data = Enum.reduce(responses, %{data | mint: mint}, &response/2)
+        {data, actions} = Enum.reduce(responses, {%{data | mint: mint}, []}, &response/2)
 
-        settle(state, data)
+        settle(state, data, actions)
 
       :unknown ->
         :keep_state_and_data
@@ -140,56 +173,92 @@ defmodule Columba.Connection do
   defp flush_actions(:ready), do: [{:next_event, :internal, :flush}]
   defp flush_actions(_state), do: []
 
-  defp settle(:validating, %{ping: nil} = data) do
-    {:next_state, :ready, data, flush_actions(:ready)}
+  defp settle(:validating, %{ping: nil} = data, actions) do
+    {:next_state, :ready, data, actions ++ flush_actions(:ready)}
   end
 
-  defp settle(state, data), do: {:keep_state, data, flush_actions(state)}
+  defp settle(state, data, actions), do: {:keep_state, data, actions ++ flush_actions(state)}
 
-  defp flush(data) do
+  defp flush(data, actions) do
+    now = System.monotonic_time(:millisecond)
+
+    post_queued(data, actions, now)
+  end
+
+  defp post_queued(data, actions, now) do
     case :queue.out(data.queue) do
       {:empty, _queue} ->
-        data
+        {data, actions}
 
       {{:value, alias}, queue} ->
         {queued, remaining} = Map.pop(data.queued, alias)
+        data = %{data | queue: queue, queued: remaining}
+        {data, actions} = post(data, alias, queued, actions, now)
 
-        post(%{data | queue: queue, queued: remaining}, alias, queued)
+        post_queued(data, actions, now)
     end
   end
 
-  defp post(data, alias, queued) do
+  defp post(data, alias, %{send_by: send_by}, actions, now) when send_by <= now do
+    reply(alias, {:error, :not_sent, :deadline})
+
+    {data, [{{:timeout, {:send_by, alias}}, :cancel} | actions]}
+  end
+
+  defp post(data, alias, queued, actions, _now) do
     {:ok, mint, ref} = HTTP2.request(data.mint, "POST", queued.path, queued.headers, queued.body)
     stream = %{alias: alias, status: nil, headers: [], body: []}
 
-    flush(%{data | mint: mint, streams: Map.put(data.streams, ref, stream)})
+    timers = [
+      {{:timeout, {:send_by, alias}}, :cancel},
+      {{:timeout, {:reply_by, ref}}, queued.reply_by, :expired, [abs: true]}
+    ]
+
+    {%{data | mint: mint, streams: Map.put(data.streams, ref, stream)}, timers ++ actions}
   end
 
-  defp response({:status, ref, status}, data) do
-    update_stream(data, ref, &%{&1 | status: status})
+  defp cancel(mint, ref) do
+    case HTTP2.cancel_request(mint, ref) do
+      {:ok, mint} -> mint
+      {:error, mint, _reason} -> mint
+    end
   end
 
-  defp response({:headers, ref, headers}, data) do
-    update_stream(data, ref, &%{&1 | headers: &1.headers ++ headers})
+  defp response({:status, ref, status}, {data, actions}) do
+    {update_stream(data, ref, &%{&1 | status: status}), actions}
   end
 
-  defp response({:data, ref, chunk}, data) do
-    update_stream(data, ref, &%{&1 | body: [&1.body, chunk]})
+  defp response({:headers, ref, headers}, {data, actions}) do
+    {update_stream(data, ref, &%{&1 | headers: &1.headers ++ headers}), actions}
   end
 
-  defp response({:done, ref}, data) do
-    {stream, streams} = Map.pop(data.streams, ref)
-    body = IO.iodata_to_binary(stream.body)
-    send(stream.alias, {stream.alias, {:ok, stream.status, stream.headers, body}})
-
-    %{data | streams: streams}
+  defp response({:data, ref, chunk}, {data, actions}) do
+    {update_stream(data, ref, &%{&1 | body: [&1.body, chunk]}), actions}
   end
 
-  defp response({:pong, ref}, %{ping: ref} = data), do: %{data | ping: nil}
+  defp response({:done, ref}, {data, actions}) do
+    case Map.pop(data.streams, ref) do
+      {nil, _streams} ->
+        {data, actions}
 
-  defp response(_other, data), do: data
+      {stream, streams} ->
+        body = IO.iodata_to_binary(stream.body)
+        reply(stream.alias, {:ok, stream.status, stream.headers, body})
+
+        {%{data | streams: streams}, [{{:timeout, {:reply_by, ref}}, :cancel} | actions]}
+    end
+  end
+
+  defp response({:pong, ref}, {%{ping: ref} = data, actions}), do: {%{data | ping: nil}, actions}
+
+  defp response(_other, accumulated), do: accumulated
 
   defp update_stream(data, ref, change) do
-    %{data | streams: Map.update!(data.streams, ref, change)}
+    case data.streams do
+      %{^ref => stream} -> %{data | streams: %{data.streams | ref => change.(stream)}}
+      _settled -> data
+    end
   end
+
+  defp reply(alias, reply), do: send(alias, {alias, reply})
 end
