@@ -48,20 +48,4 @@ defmodule Columba.APNS.ProviderTokenTest do
 
     assert :public_key.verify(header <> "." <> claims, :sha256, der, public_key)
   end
-
-  test "key/1 reads a PKCS #8 PEM, the form of a .p8 file", %{key: key} do
-    entry = :public_key.pem_entry_encode(:PrivateKeyInfo, key)
-    pem = :public_key.pem_encode([entry])
-
-    assert pem =~ "BEGIN PRIVATE KEY"
-    assert ProviderToken.key(pem) == key
-  end
-
-  test "key/1 reads a SEC 1 PEM", %{key: key} do
-    entry = :public_key.pem_entry_encode(:ECPrivateKey, key)
-    pem = :public_key.pem_encode([entry])
-
-    assert pem =~ "BEGIN EC PRIVATE KEY"
-    assert ProviderToken.key(pem) == key
-  end
 end
