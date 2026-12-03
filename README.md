@@ -179,7 +179,7 @@ does next:
 
 | Reason | Class | Cause |
 |---|---|---|
-| `:deadline` | `:unavailable` | No connection sent the request within the budget. |
+| `:deadline` | `:unavailable` | No connection sent the request within the budget. `detail` is `{:deadline, failure}` when the connection it waited on had no socket: `failure` is the error of its last dial, or the loss it was dialing after. |
 | `:deadline` | `:unconfirmed` | The request was sent and no reply arrived by its deadline. |
 | `:connection_lost` | `:unavailable` | The connection closed with the request queued. `detail` is `{:connection_lost, cause}`. |
 | `:connection_lost` | `:unconfirmed` | The connection closed with the request in flight. |

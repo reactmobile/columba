@@ -553,6 +553,24 @@ defmodule ColumbaTest do
     end
   end
 
+  describe "push/3 to a pool whose dials fail" do
+    setup context do
+      listener = ScriptedServer.listen()
+      :ok = :gen_tcp.close(listener.socket)
+      pool = Module.concat(context.module, "Undialed" <> Atom.to_string(context.test))
+      start_supervised!({Pool, pool_config(pool, listener, 1)}, id: :undialed)
+
+      %{undialed: pool}
+    end
+
+    test "returns unavailable with the failure of the last dial", %{undialed: pool} do
+      assert {:error, %Error{class: :unavailable, reason: :deadline, detail: detail}} =
+               Columba.push(pool, notification(), timeout: 150)
+
+      assert detail == {:deadline, :econnrefused}
+    end
+  end
+
   describe "push/3 to a pool without connections" do
     setup context do
       pool = Module.concat(context.module, "Bare" <> Atom.to_string(context.test))

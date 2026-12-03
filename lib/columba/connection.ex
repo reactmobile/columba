@@ -21,6 +21,7 @@ defmodule Columba.Connection do
     :dialed_at,
     :pinged_at,
     :risen_at,
+    :failure,
     queue: :queue.new(),
     queued: %{},
     streams: %{},
@@ -73,6 +74,10 @@ defmodule Columba.Connection do
   still queued at `send_by` is answered `{:error, :not_sent, :deadline}`. A
   request in flight at `reply_by` is cancelled and answered
   `{:error, :unconfirmed, :deadline}`.
+
+  A request that reaches `send_by` on a connection waiting for a socket is
+  answered `{:error, :not_sent, {:deadline, failure}}`. `failure` is the
+  error of the last dial, or the loss the connection is dialing after.
 
   A connection lost with the request queued answers `:not_sent`. A connection
   lost with the request in flight answers `:unconfirmed`.
@@ -264,7 +269,7 @@ defmodule Columba.Connection do
         :keep_state_and_data
 
       {_request, queued} ->
-        reply(alias, {:error, :not_sent, :deadline})
+        reply(alias, {:error, :not_sent, overdue(data.failure)})
 
         {:keep_state, %{data | queue: :queue.delete(alias, data.queue), queued: queued}}
     end
@@ -389,11 +394,16 @@ defmodule Columba.Connection do
 
   defp undialed(data, error) do
     failures = data.failures + 1
+    reason = cause(error)
     measurements = %{duration: since(data.dialed_at), failures: failures}
-    emit(data, :dial_error, measurements, %{reason: cause(error)})
+    emit(data, :dial_error, measurements, %{reason: reason})
+    data = %{data | connector: nil, dialed_at: nil, failures: failures, failure: reason}
 
-    {:next_state, :backoff, %{data | connector: nil, dialed_at: nil, failures: failures}}
+    {:next_state, :backoff, data}
   end
+
+  defp overdue(nil), do: :deadline
+  defp overdue(failure), do: {:deadline, failure}
 
   defp cause(%{reason: reason}), do: Dial.reason(reason)
   defp cause(other), do: other
@@ -504,7 +514,7 @@ defmodule Columba.Connection do
   defp risen(data) do
     emit(data, :up, %{duration: since(data.dialed_at)}, %{})
 
-    %{data | dialed_at: nil, risen_at: System.monotonic_time(:millisecond)}
+    %{data | dialed_at: nil, risen_at: System.monotonic_time(:millisecond), failure: nil}
   end
 
   defp drain(data, actions, reason, detail) do
@@ -558,6 +568,7 @@ defmodule Columba.Connection do
         queued: %{},
         streams: %{},
         failures: failures,
+        failure: reason,
         timeouts: 0
     }
 

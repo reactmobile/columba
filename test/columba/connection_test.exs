@@ -270,6 +270,41 @@ defmodule Columba.ConnectionTest do
       assert {:ok, 200, [], ""} = Task.await(call)
     end
 
+    test "answers a request that reaches send_by with the failure of its last dial", context do
+      :ok = :gen_tcp.close(context.listener.socket)
+      connection = start_connection(context, backoff_min: 5_000, backoff_max: 5_000)
+      wait_until(fn -> data(connection).failures >= 2 end)
+      call = async_request(connection, "/3/device/aa", send_by: 50)
+
+      assert Task.await(call) == {:error, :not_sent, {:deadline, :econnrefused}}
+    end
+
+    test "answers a request that reaches send_by with the loss it is dialing after", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+      :ok = ScriptedServer.close(peer)
+      wait_until(fn -> state(connection) == :validating end)
+      call = async_request(connection, "/3/device/aa", send_by: 50)
+
+      assert Task.await(call) == {:error, :not_sent, {:deadline, :closed}}
+    end
+
+    test "answers with the deadline alone once a dial has succeeded", context do
+      %{socket: socket, port: port} = context.listener
+      :ok = :gen_tcp.close(socket)
+      connection = start_connection(context, backoff_min: 20, backoff_max: 40)
+      wait_until(fn -> data(connection).failures > 0 end)
+      listener = ScriptedServer.listen(port)
+      accept = [timeout: 2_000, settings: [max_concurrent_streams: 1]]
+      peer = ScriptedServer.accept(listener, accept)
+      _first = async_request(connection, "/3/device/aa")
+      _request = ScriptedServer.request(peer)
+      second = async_request(connection, "/3/device/bb", send_by: 50)
+
+      assert Task.await(second) == {:error, :not_sent, :deadline}
+    end
+
     test "waits longer after each consecutive failure", context do
       _connection = start_connection(context, backoff_min: 100, backoff_max: 400)
 
