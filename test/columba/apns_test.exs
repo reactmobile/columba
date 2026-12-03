@@ -2,6 +2,7 @@ defmodule Columba.APNSTest do
   use ExUnit.Case, async: true
 
   alias Columba.APNS
+  alias Columba.APNS.Notification
   alias Columba.Error
   alias Columba.Receipt
 
@@ -114,6 +115,64 @@ defmodule Columba.APNSTest do
       assert {:error,
               %Error{class: :unavailable, reason: :unrecognized, status: 503, detail: nil}} =
                APNS.response(503, [], "<html>upstream</html>")
+    end
+  end
+
+  describe "request/3" do
+    @device_token "00fc13adff785122b4ad28809a3420982341241421348097878e577c991de8f0"
+
+    test "builds the documented token-authenticated sample request" do
+      notification = %Notification{
+        device_token: @device_token,
+        topic: "com.example.MyApp",
+        id: "eabeae54-14a8-11e5-b60b-1697f925ec7b",
+        push_type: :alert,
+        expiration: 0,
+        priority: 10,
+        payload: %{"aps" => %{"alert" => "Hello"}}
+      }
+
+      {path, headers, body} =
+        APNS.request(notification, %{}, "bearer eyAia2lkIjogIjhZTDNHM1JSWDciIH0")
+
+      assert path == "/3/device/" <> @device_token
+
+      assert headers == [
+               {"authorization", "bearer eyAia2lkIjogIjhZTDNHM1JSWDciIH0"},
+               {"apns-id", "eabeae54-14a8-11e5-b60b-1697f925ec7b"},
+               {"apns-push-type", "alert"},
+               {"apns-expiration", "0"},
+               {"apns-priority", "10"},
+               {"apns-topic", "com.example.MyApp"}
+             ]
+
+      assert JSON.decode!(IO.iodata_to_binary(body)) == %{"aps" => %{"alert" => "Hello"}}
+    end
+
+    test "omits the authorization header on a certificate connection and every unset header" do
+      notification = %Notification{
+        device_token: @device_token,
+        payload: %{"aps" => %{"alert" => "Hello"}}
+      }
+
+      assert {_path, [{"apns-push-type", "alert"}], _body} = APNS.request(notification, %{}, nil)
+    end
+
+    test "sends the collapse id and the push type as header text" do
+      notification = %Notification{
+        device_token: @device_token,
+        topic: "com.example.MyApp.voip",
+        push_type: :voip,
+        collapse_id: "session-1"
+      }
+
+      assert {_path, headers, _body} = APNS.request(notification, %{}, nil)
+
+      assert headers == [
+               {"apns-push-type", "voip"},
+               {"apns-topic", "com.example.MyApp.voip"},
+               {"apns-collapse-id", "session-1"}
+             ]
     end
   end
 end

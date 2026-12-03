@@ -3,6 +3,9 @@ defmodule Columba.APNS do
   The Apple Push Notification service.
   """
 
+  @behaviour Columba.Service
+
+  alias Columba.APNS.Notification
   alias Columba.Error
   alias Columba.Receipt
 
@@ -44,13 +47,41 @@ defmodule Columba.APNS do
   }
 
   @doc """
+  Builds the request for one notification.
+
+  `authorization` is the `bearer` provider token header on a token connection
+  and `nil` on a certificate connection.
+  """
+  @impl Columba.Service
+  def request(%Notification{} = notification, _config, authorization) do
+    path = "/3/device/" <> notification.device_token
+    body = JSON.encode_to_iodata!(notification.payload)
+    push_type = Atom.to_string(notification.push_type)
+    expiration = text(notification.expiration)
+    priority = text(notification.priority)
+
+    headers =
+      [
+        {"authorization", authorization},
+        {"apns-id", notification.id},
+        {"apns-push-type", push_type},
+        {"apns-expiration", expiration},
+        {"apns-priority", priority},
+        {"apns-topic", notification.topic},
+        {"apns-collapse-id", notification.collapse_id}
+      ]
+      |> Enum.reject(&match?({_name, nil}, &1))
+
+    {path, headers, body}
+  end
+
+  @doc """
   Reads an APNs response as a receipt or an error.
 
   Reason strings and the 15 minute wait on a 5XX follow Apple's "Handling
   notification responses from APNs".
   """
-  @spec response(100..599, [{String.t(), String.t()}], binary()) ::
-          {:ok, Receipt.t()} | {:error, Error.t()}
+  @impl Columba.Service
   def response(200, headers, _body) do
     id = :proplists.get_value("apns-id", headers, nil)
 
@@ -102,4 +133,7 @@ defmodule Columba.APNS do
   end
 
   defp invalidated_at(_absent), do: nil
+
+  defp text(nil), do: nil
+  defp text(integer) when is_integer(integer), do: Integer.to_string(integer)
 end
