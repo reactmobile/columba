@@ -4,6 +4,7 @@ defmodule Columba do
   """
 
   alias Columba.Authorization
+  alias Columba.Backoff
   alias Columba.Connection
   alias Columba.Error
   alias Columba.Pool
@@ -42,6 +43,10 @@ defmodule Columba do
   then cancelled and sent again on another connection, and the device may
   receive it more than once.
 
+  An `:unavailable` verdict that names a wait is waited out and the request
+  posted again while the wait fits the budget. Each further wait is at least
+  twice the one before it.
+
   Raises `ArgumentError` when no pool runs under `pool`.
   """
   @spec push(Pool.name(), notification(), [option()]) :: {:ok, Receipt.t()} | {:error, Error.t()}
@@ -61,7 +66,8 @@ defmodule Columba do
       attempt_timeout: attempt_timeout,
       delivery: delivery,
       tried: [],
-      attempt: 1
+      attempt: 1,
+      waited: 0
     })
   end
 
@@ -71,7 +77,7 @@ defmodule Columba do
     case Authorization.fetch(push.pool, push.deadline) do
       {:ok, authorization} -> route(push, authorization)
       {:error, :deadline} -> {:error, %Error{class: :unavailable, reason: :no_authorization}}
-      {:error, :down} -> again(push, :unavailable, :no_authorization)
+      {:error, :down} -> again(push, %Error{class: :unavailable, reason: :no_authorization}, 0)
     end
   end
 
@@ -82,7 +88,9 @@ defmodule Columba do
     |> post(push, authorization)
   end
 
-  defp post(nil, push, _authorization), do: again(push, :unavailable, :no_connection)
+  defp post(nil, push, _authorization) do
+    again(push, %Error{class: :unavailable, reason: :no_connection}, 0)
+  end
 
   defp post(connection, push, authorization) do
     %{service: service, service_config: service_config} = push.static
@@ -100,31 +108,52 @@ defmodule Columba do
   defp reply_by(:at_least_once, send_by, _deadline), do: send_by
 
   defp conclude({:ok, status, headers, body}, push) do
-    push.static.service.response(status, headers, body)
+    service = push.static.service
+
+    status
+    |> service.response(headers, body)
+    |> settle(push)
   end
 
-  defp conclude({:error, :not_sent, cause}, push), do: again(push, :unavailable, cause)
+  defp conclude({:error, :not_sent, cause}, push) do
+    error = local_error(:unavailable, cause)
+
+    again(push, error, 0)
+  end
 
   defp conclude({:error, :unconfirmed, cause}, %{delivery: :at_least_once} = push) do
-    again(push, :unconfirmed, cause)
+    error = local_error(:unconfirmed, cause)
+
+    again(push, error, 0)
   end
 
   defp conclude({:error, class, cause}, _push), do: {:error, local_error(class, cause)}
 
-  defp again(push, class, cause) do
-    pause = pause_ms(push.attempt)
-    remaining = push.deadline - System.monotonic_time(:millisecond)
+  defp settle({:error, %Error{class: :unavailable, retry_after_ms: named} = error}, push)
+       when is_integer(named) do
+    wait = Backoff.wait_ms(named, push.waited)
 
-    resume(push, class, cause, pause, remaining)
+    again(%{push | waited: wait}, error, wait)
   end
 
-  defp resume(push, _class, _cause, pause, remaining) when pause < remaining do
+  defp settle(verdict, _push), do: verdict
+
+  defp again(push, error, wait) do
+    floor = pause_ms(push.attempt)
+    jittered = Backoff.jitter_ms(wait)
+    pause = max(floor, jittered)
+    remaining = push.deadline - System.monotonic_time(:millisecond)
+
+    resume(push, error, pause, remaining)
+  end
+
+  defp resume(push, _error, pause, remaining) when pause < remaining do
     Process.sleep(pause)
 
     attempt(%{push | attempt: push.attempt + 1})
   end
 
-  defp resume(_push, class, cause, _pause, _remaining), do: {:error, local_error(class, cause)}
+  defp resume(_push, error, _pause, _remaining), do: {:error, error}
 
   defp pause_ms(1), do: 0
 

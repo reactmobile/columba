@@ -15,6 +15,31 @@ defmodule ColumbaTest do
     |> Notification.put_aps("alert", "Hello")
   end
 
+  @fcm_name "projects/myproject-b5ae1/messages/0:1500415314455276%31bd1c9631bd1c96"
+
+  @fcm_unavailable JSON.encode!(%{
+                     "error" => %{
+                       "code" => 503,
+                       "message" => "The service is currently unavailable.",
+                       "status" => "UNAVAILABLE",
+                       "details" => [
+                         %{
+                           "@type" => "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+                           "errorCode" => "UNAVAILABLE"
+                         }
+                       ]
+                     }
+                   })
+
+  defp fcm_notification do
+    Columba.FCM.Notification.new({:token, "bk3RNwTe3H0:CI2k_HHwgIpoDKCIZvvDMExUdFQ3P1"}, %{
+      "notification" => %{
+        "title" => "FCM Message",
+        "body" => "This is an FCM notification message!"
+      }
+    })
+  end
+
   defp pool_config(pool, listener, size, authorization \\ nil) do
     %{
       name: pool,
@@ -151,6 +176,20 @@ defmodule ColumbaTest do
               }} = Columba.push(pool, notification())
     end
 
+    test "returns an unavailable verdict that names no wait", %{pool: pool} do
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {peer, request} = next_request()
+
+      :ok =
+        ScriptedServer.respond(peer, request.stream, 429, [], ~s({"reason":"TooManyRequests"}))
+
+      assert {:error,
+              %Error{class: :unavailable, reason: :too_many_requests, retry_after_ms: nil}} =
+               Task.await(push)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
     test "raises for a pool that was never started" do
       assert_raise ArgumentError, fn -> Columba.push(ColumbaTest.NeverStarted, notification()) end
     end
@@ -210,6 +249,95 @@ defmodule ColumbaTest do
                Columba.push(context.authorized, notification(), timeout: 100)
 
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+  end
+
+  describe "push/3 through an FCM pool" do
+    setup context do
+      listener = ScriptedServer.listen()
+      pool = Module.concat(context.module, "FCM" <> Atom.to_string(context.test))
+      size = Map.get(context, :size, 1)
+      source = fn -> {:ok, "Bearer ya29.ElqKBGN2Ri_Uz", 60_000} end
+
+      config =
+        pool
+        |> pool_config(listener, size, source)
+        |> Map.merge(%{service: Columba.FCM, service_config: %{project: "myproject-b5ae1"}})
+
+      start_supervised!({Pool, config}, id: :fcm)
+      for _slot <- 1..size, do: ScriptedServer.accept(listener)
+
+      %{fcm: pool}
+    end
+
+    @tag size: 2
+    test "posts again on another connection after the wait an unavailable verdict names",
+         %{fcm: pool} do
+      push = Task.async(fn -> Columba.push(pool, fcm_notification()) end)
+      {refusing, refused} = next_request()
+
+      assert {":path", "/v1/projects/myproject-b5ae1/messages:send"} in refused.headers
+      assert {"authorization", "Bearer ya29.ElqKBGN2Ri_Uz"} in refused.headers
+
+      :ok =
+        ScriptedServer.respond(
+          refusing,
+          refused.stream,
+          503,
+          [{"retry-after", "0"}],
+          @fcm_unavailable
+        )
+
+      {serving, request} = next_request()
+      :ok = ScriptedServer.respond(serving, request.stream, 200, [], ~s({"name":"#{@fcm_name}"}))
+
+      assert serving != refusing
+      assert request.body == refused.body
+      assert Task.await(push) == {:ok, %Receipt{id: @fcm_name}}
+    end
+
+    test "returns the unavailable verdict when its wait outlasts the timeout", %{fcm: pool} do
+      push = Task.async(fn -> Columba.push(pool, fcm_notification(), timeout: 500) end)
+      {peer, request} = next_request()
+
+      :ok =
+        ScriptedServer.respond(
+          peer,
+          request.stream,
+          503,
+          [{"retry-after", "7"}],
+          @fcm_unavailable
+        )
+
+      assert {:error,
+              %Error{
+                class: :unavailable,
+                reason: :unavailable,
+                status: 503,
+                retry_after_ms: 7_000
+              }} = Task.await(push)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    test "waits at least twice the previous wait before a further post", %{fcm: pool} do
+      push = Task.async(fn -> Columba.push(pool, fcm_notification(), timeout: 1_800) end)
+      {peer, first} = next_request()
+      posted_at = System.monotonic_time(:millisecond)
+
+      :ok =
+        ScriptedServer.respond(peer, first.stream, 503, [{"retry-after", "1"}], @fcm_unavailable)
+
+      assert_receive {ScriptedServer, ^peer, :request, second}, 1_600
+      assert System.monotonic_time(:millisecond) - posted_at >= 1_000
+
+      :ok =
+        ScriptedServer.respond(peer, second.stream, 503, [{"retry-after", "0"}], @fcm_unavailable)
+
+      assert {:error, %Error{class: :unavailable, status: 503, retry_after_ms: 0}} =
+               Task.await(push)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 100
     end
   end
 
