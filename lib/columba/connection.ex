@@ -19,6 +19,7 @@ defmodule Columba.Connection do
     :drain,
     :dialed_at,
     :pinged_at,
+    :risen_at,
     queue: :queue.new(),
     queued: %{},
     streams: %{},
@@ -88,6 +89,10 @@ defmodule Columba.Connection do
 
   A connection that received nothing for `ping_interval` pings unprompted.
   A ping unanswered for `ping_timeout` counts as a lost connection.
+
+  A lost connection dials again after a backoff that grows with each loss
+  in a row. A completed response ends the row, and so does a connection that
+  stayed up for `backoff_max`.
 
   A write the socket leaves blocked for `send_timeout` counts as a lost
   connection, and the request being written is answered `:not_sent`. A
@@ -494,7 +499,7 @@ defmodule Columba.Connection do
   defp risen(data) do
     emit(data, :up, %{duration: since(data.dialed_at)}, %{})
 
-    %{data | dialed_at: nil}
+    %{data | dialed_at: nil, risen_at: System.monotonic_time(:millisecond)}
   end
 
   defp drain(data, actions, reason) do
@@ -520,7 +525,7 @@ defmodule Columba.Connection do
   defp lose(data, reason, actions) do
     {:ok, _closed} = HTTP2.close(data.mint)
     cause = {:connection_lost, reason}
-    failures = data.failures + 1
+    failures = losses(data)
     report_loss(data, reason, failures)
 
     Enum.each(data.streams, fn {_ref, stream} ->
@@ -543,6 +548,7 @@ defmodule Columba.Connection do
         drain: nil,
         dialed_at: nil,
         pinged_at: nil,
+        risen_at: nil,
         queue: :queue.new(),
         queued: %{},
         streams: %{},
@@ -553,6 +559,14 @@ defmodule Columba.Connection do
     cancelled = reply_timers ++ send_timers
 
     {:next_state, :backoff, data, Enum.reverse(actions, cancelled)}
+  end
+
+  defp losses(%{risen_at: nil, failures: failures}), do: failures + 1
+
+  defp losses(%{risen_at: risen_at, failures: failures, config: config}) do
+    uptime = System.monotonic_time(:millisecond) - risen_at
+
+    if uptime >= config.backoff_max, do: 1, else: failures + 1
   end
 
   defp report_loss(%{dialed_at: nil} = data, reason, _failures) do

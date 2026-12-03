@@ -233,7 +233,8 @@ Each connection is a state machine over one Mint HTTP/2 socket.
   the connection. The request being written returns `:send_failed`.
 - **Backoff.** The first dial after a loss follows at once. Each later dial
   waits a random time in the upper half of a ceiling that doubles from
-  `:backoff_min` to `:backoff_max`. A completed response resets the count.
+  `:backoff_min` to `:backoff_max`. A completed response resets the count,
+  and so does a connection that stayed up for `:backoff_max`.
 
 ```
 Columba.APNS / Columba.FCM (Supervisor, rest_for_one)

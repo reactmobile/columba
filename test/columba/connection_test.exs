@@ -320,6 +320,34 @@ defmodule Columba.ConnectionTest do
       assert {:ok, 200, [], ""} = Task.await(call)
     end
 
+    test "is replaced at once after staying up for backoff_max", context do
+      connection = start_connection(context, backoff_min: 300, backoff_max: 300)
+      first = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+      :ok = ScriptedServer.close(first)
+      second = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+
+      Process.sleep(350)
+      :ok = ScriptedServer.close(second)
+
+      assert {:ok, _third} = :gen_tcp.accept(context.listener.socket, 100)
+    end
+
+    test "is replaced after a wait when lost sooner, twice in a row", context do
+      connection = start_connection(context, backoff_min: 300, backoff_max: 300)
+      first = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+      :ok = ScriptedServer.close(first)
+      second = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+
+      :ok = ScriptedServer.close(second)
+
+      assert {:error, :timeout} = :gen_tcp.accept(context.listener.socket, 100)
+      assert {:ok, _third} = :gen_tcp.accept(context.listener.socket, 1_000)
+    end
+
     test "answers unconfirmed for the requests in flight", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener)

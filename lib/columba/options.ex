@@ -57,7 +57,10 @@ defmodule Columba.Options do
     backoff_max: [
       type: :pos_integer,
       default: 30_000,
-      doc: "The largest ceiling of the wait between dials, in milliseconds."
+      doc: """
+      The largest ceiling of the wait between dials, in milliseconds. The
+      failures in a row start over once a connection stays up this long.
+      """
     ],
     drain_timeout: [
       type: :pos_integer,
