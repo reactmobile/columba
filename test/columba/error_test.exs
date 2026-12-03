@@ -17,9 +17,15 @@ defmodule Columba.ErrorTest do
     end
 
     test "names the class and reason alone when the service gave no verdict" do
-      error = %Error{class: :unconfirmed, reason: :timeout}
+      error = %Error{class: :unconfirmed, reason: :deadline}
 
-      assert Exception.message(error) == "unconfirmed: timeout"
+      assert Exception.message(error) == "unconfirmed: deadline"
+    end
+
+    test "appends the local cause when one is recorded" do
+      error = %Error{class: :unavailable, reason: :send_failed, detail: {:send_failed, :closed}}
+
+      assert Exception.message(error) == "unavailable: send_failed ({:send_failed, :closed})"
     end
   end
 end

@@ -14,10 +14,12 @@ defmodule Columba.Error do
       came back. The device may still receive it.
 
   `reason` is the service's error in snake case, or a local cause such as
-  `:timeout`. `:unrecognized` marks an error outside the service's documented
-  table.
+  `:deadline` or `:connection_lost`. `:unrecognized` marks an error outside
+  the service's documented table.
 
-  `status` and `detail` hold the HTTP status and the service's own text.
+  `status` and `detail` hold the HTTP status and the service's own text. For
+  a local cause `status` is `nil` and `detail` holds the cause in full.
+
   `retry_after_ms` holds the wait the service names before another attempt.
   `invalidated_at` holds the time APNs confirmed the token invalid.
   """
@@ -28,7 +30,7 @@ defmodule Columba.Error do
           class: class(),
           reason: atom(),
           status: 100..599 | nil,
-          detail: String.t() | nil,
+          detail: String.t() | tuple() | nil,
           retry_after_ms: non_neg_integer() | nil,
           invalidated_at: DateTime.t() | nil
         }
@@ -36,8 +38,12 @@ defmodule Columba.Error do
   defexception [:class, :reason, :status, :detail, :retry_after_ms, :invalidated_at]
 
   @impl Exception
-  def message(%__MODULE__{status: nil, class: class, reason: reason}) do
+  def message(%__MODULE__{status: nil, detail: nil, class: class, reason: reason}) do
     "#{class}: #{reason}"
+  end
+
+  def message(%__MODULE__{status: nil, class: class, reason: reason, detail: detail}) do
+    "#{class}: #{reason} (#{inspect(detail)})"
   end
 
   def message(%__MODULE__{class: class, reason: reason, status: status, detail: detail}) do

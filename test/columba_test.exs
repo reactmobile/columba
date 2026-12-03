@@ -1,0 +1,172 @@
+defmodule ColumbaTest do
+  use ExUnit.Case, async: true
+
+  alias Columba.APNS.Notification
+  alias Columba.Error
+  alias Columba.Pool
+  alias Columba.Receipt
+  alias Columba.ScriptedServer
+
+  @device_token "00fc13adff785122b4ad28809a3420982341241421348097878e577c991de8f0"
+
+  defp notification do
+    @device_token
+    |> Notification.new("com.example.MyApp")
+    |> Notification.put_aps("alert", "Hello")
+  end
+
+  defp pool_config(pool, listener, size) do
+    %{
+      name: pool,
+      service: Columba.APNS,
+      service_config: %{},
+      size: size,
+      connection: %{
+        endpoint: {:http, "localhost", listener.port},
+        transport_opts: [],
+        connect_timeout: 1_000,
+        backoff_min: 10,
+        backoff_max: 100,
+        drain_timeout: 1_000,
+        ping_timeout: 1_000,
+        ping_interval: 30_000,
+        validate_after: 5_000,
+        max_consecutive_timeouts: 3
+      }
+    }
+  end
+
+  defp next_request do
+    receive do
+      {ScriptedServer, peer, :request, request} -> {peer, request}
+    after
+      1_000 -> flunk("no request reached any connection within 1000 ms")
+    end
+  end
+
+  setup context do
+    listener = ScriptedServer.listen()
+    pool = Module.concat(context.module, context.test)
+    size = Map.get(context, :size, 1)
+    accept = Map.get(context, :accept, [])
+    start_supervised!({Pool, pool_config(pool, listener, size)})
+    peers = for _slot <- 1..size, do: ScriptedServer.accept(listener, accept)
+
+    %{pool: pool, peers: peers}
+  end
+
+  describe "push/3" do
+    test "posts the notification and returns the service's receipt", %{pool: pool} do
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {peer, request} = next_request()
+
+      assert {":path", "/3/device/" <> @device_token} in request.headers
+      assert {"apns-topic", "com.example.MyApp"} in request.headers
+      assert {"apns-push-type", "alert"} in request.headers
+      assert JSON.decode!(request.body) == %{"aps" => %{"alert" => "Hello"}}
+
+      apns_id = "eabeae54-14a8-11e5-b60b-1697f925ec7b"
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", apns_id}], "")
+
+      assert Task.await(push) == {:ok, %Receipt{id: apns_id}}
+    end
+
+    test "returns the service's verdict on a refusal", %{pool: pool} do
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {peer, request} = next_request()
+      :ok = ScriptedServer.respond(peer, request.stream, 400, [], ~s({"reason":"BadDeviceToken"}))
+
+      assert {:error, %Error{class: :invalid_token, reason: :bad_device_token, status: 400}} =
+               Task.await(push)
+    end
+
+    @tag size: 2
+    test "posts again on another connection when the first never sent it", %{pool: pool} do
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {refusing, refused} = next_request()
+      :ok = ScriptedServer.reset(refusing, refused.stream, :refused_stream)
+
+      {serving, request} = next_request()
+      :ok = ScriptedServer.respond(serving, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert serving != refusing
+      assert Task.await(push) == {:ok, %Receipt{id: "id-1"}}
+    end
+
+    @tag accept: [auto_pong: false]
+    test "returns unavailable when nothing was sent by the timeout", %{pool: pool} do
+      assert {:error, %Error{class: :unavailable, reason: :deadline, status: nil}} =
+               Columba.push(pool, notification(), timeout: 150)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    @tag size: 2
+    test "returns unconfirmed, and posts once, when the reply is still missing at the timeout",
+         %{pool: pool} do
+      push =
+        Task.async(fn ->
+          Columba.push(pool, notification(), timeout: 300, attempt_timeout: 50)
+        end)
+
+      {_peer, _request} = next_request()
+
+      assert {:error, %Error{class: :unconfirmed, reason: :deadline, status: nil}} =
+               Task.await(push)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    @tag size: 2
+    test "with delivery: :at_least_once posts again when a reply is missing at attempt_timeout",
+         %{pool: pool} do
+      push =
+        Task.async(fn ->
+          Columba.push(pool, notification(),
+            delivery: :at_least_once,
+            timeout: 2_000,
+            attempt_timeout: 100
+          )
+        end)
+
+      {silent, unanswered} = next_request()
+
+      assert ScriptedServer.next(silent, :reset) == {unanswered.stream, :cancel}
+
+      {serving, request} = next_request()
+      :ok = ScriptedServer.respond(serving, request.stream, 200, [{"apns-id", "id-2"}], "")
+
+      assert serving != silent
+      assert Task.await(push) == {:ok, %Receipt{id: "id-2"}}
+    end
+
+    @tag accept: [settings: [initial_window_size: 10]]
+    test "returns rejected for a request the connection refuses to encode", %{pool: pool} do
+      assert {:error,
+              %Error{
+                class: :rejected,
+                reason: :exceeds_window_size,
+                detail: {:exceeds_window_size, :request, 10}
+              }} = Columba.push(pool, notification())
+    end
+
+    test "raises for a pool that was never started" do
+      assert_raise ArgumentError, fn -> Columba.push(ColumbaTest.NeverStarted, notification()) end
+    end
+  end
+
+  describe "push/3 to a pool without connections" do
+    setup context do
+      pool = Module.concat(context.module, "Bare" <> Atom.to_string(context.test))
+      static = %{service: Columba.APNS, service_config: %{}}
+      start_supervised!({Registry, keys: :unique, name: pool, meta: [pool: static]})
+
+      %{bare: pool}
+    end
+
+    test "returns unavailable at the timeout", %{bare: pool} do
+      assert {:error, %Error{class: :unavailable, reason: :no_connection}} =
+               Columba.push(pool, notification(), timeout: 100)
+    end
+  end
+end
