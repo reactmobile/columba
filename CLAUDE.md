@@ -6,8 +6,10 @@ user-facing description: options, results, delivery, connections, telemetry.
 The rules in `/home/tory/work/CLAUDE.md` and
 `/home/tory/work/reactmobile/CLAUDE.md` apply in full.
 
-- **State:** nothing has run against live APNs or FCM. Every fixture is
-  transcribed from vendor documentation. alert-api still sends through Pigeon.
+- **State:** no notification has been delivered through live APNs or FCM.
+  `mix test --only live` reaches the APNs sandbox and FCM with throwaway
+  credentials and reads their refusals. Fixtures are transcribed from vendor
+  documentation, except those refusals. alert-api still sends through Pigeon.
 - **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's live branch
   runs Elixir 1.18.3 on OTP 26, and the suite passes there once `elixir:`
   admits it.
@@ -72,6 +74,10 @@ Internal modules are `@moduledoc false`. Their roles:
   `connection_test.exs`, `pool_test.exs` and `columba_test.exs`, the defaults
   assertion in `apns/pool_test.exs`, and the README table.
 - Run a timing-sensitive test file ten times before committing it.
+- `test/columba/live_test.exs` is tagged `:live` and excluded by default. It
+  sends one request to `api.sandbox.push.apple.com` and one to
+  `fcm.googleapis.com`, with a key generated in the test and a sample
+  device token.
 
 ## Gotchas
 
