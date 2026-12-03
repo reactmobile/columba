@@ -185,6 +185,24 @@ defmodule Columba.FCMTest do
                FCM.response(429, [], fcm_error(429, "QUOTA_EXCEEDED"))
     end
 
+    test "a 429 outside the FcmError table honours Retry-After, else asks for a minute" do
+      body = ~s({"error":{"code":429,"message":"Quota exceeded.","status":"RESOURCE_EXHAUSTED"}})
+
+      assert {:error, %Error{class: :unavailable, reason: :unrecognized, retry_after_ms: 7_000}} =
+               FCM.response(429, [{"retry-after", "7"}], body)
+
+      assert {:error, %Error{class: :unavailable, retry_after_ms: 60_000}} =
+               FCM.response(429, [], body)
+    end
+
+    test "a 5XX outside the FcmError table honours Retry-After, else asks for a second" do
+      assert {:error, %Error{class: :unavailable, retry_after_ms: 30_000}} =
+               FCM.response(503, [{"retry-after", "30"}], "<html>unavailable</html>")
+
+      assert {:error, %Error{class: :unavailable, retry_after_ms: 1_000}} =
+               FCM.response(502, [], "<html>bad gateway</html>")
+    end
+
     test "a rejection names no wait" do
       assert {:error, %Error{retry_after_ms: nil}} =
                FCM.response(400, [], fcm_error(400, "INVALID_ARGUMENT"))

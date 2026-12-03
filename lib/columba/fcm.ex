@@ -16,9 +16,9 @@ defmodule Columba.FCM do
   With `:source` authentication the pool calls the given function for each
   token, on the same schedule.
 
-  `UNAVAILABLE` and `INTERNAL` verdicts carry a `retry_after_ms` of one
-  second, and `QUOTA_EXCEEDED` one of a minute. A `retry-after` response
-  header in seconds takes their place.
+  An `:unavailable` verdict carries a `retry_after_ms`: a minute after
+  `QUOTA_EXCEEDED` or a 429 status, and one second after every other. A
+  `retry-after` response header in seconds takes their place.
   """
 
   @behaviour Columba.Service
@@ -151,6 +151,9 @@ defmodule Columba.FCM do
   The minute after `QUOTA_EXCEEDED` is the reference's minimum initial delay.
   The second after `UNAVAILABLE` and `INTERNAL` is the first wait of its
   backoff example.
+
+  The minute after a 429 without a `retry-after` header follows Firebase's
+  "Best practices when sending FCM messages at scale".
   """
   @impl Columba.Service
   def response(200, _headers, body) do
@@ -249,24 +252,27 @@ defmodule Columba.FCM do
 
   defp verdict({:ok, %{"error" => %{} = error}}, status, headers) do
     reason = reason(error)
+    class = class(reason, status)
 
     {:error,
      %Error{
-       class: class(reason, status),
+       class: class,
        reason: reason,
        status: status,
        detail: Map.get(error, "message"),
-       retry_after_ms: retry_after_ms(reason, headers)
+       retry_after_ms: retry_after_ms(class, reason, status, headers)
      }}
   end
 
   defp verdict(_undecoded, status, headers) do
+    class = class(:unrecognized, status)
+
     {:error,
      %Error{
-       class: class(:unrecognized, status),
+       class: class,
        reason: :unrecognized,
        status: status,
-       retry_after_ms: retry_after_ms(:unrecognized, headers)
+       retry_after_ms: retry_after_ms(class, :unrecognized, status, headers)
      }}
   end
 
@@ -294,13 +300,16 @@ defmodule Columba.FCM do
   defp class(_unclassified, status) when status >= 500, do: :unavailable
   defp class(_unclassified, _status), do: :rejected
 
-  defp retry_after_ms(:quota_exceeded, headers), do: header_ms(headers, @quota_retry_ms)
+  defp retry_after_ms(:unavailable, reason, status, headers)
+       when reason == :quota_exceeded or status == 429 do
+    header_ms(headers, @quota_retry_ms)
+  end
 
-  defp retry_after_ms(reason, headers) when reason in [:unavailable, :internal] do
+  defp retry_after_ms(:unavailable, _reason, _status, headers) do
     header_ms(headers, @first_retry_ms)
   end
 
-  defp retry_after_ms(_reason, _headers), do: nil
+  defp retry_after_ms(_class, _reason, _status, _headers), do: nil
 
   defp header_ms(headers, default_ms) do
     "retry-after"
