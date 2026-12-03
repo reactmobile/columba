@@ -1,6 +1,8 @@
 defmodule Columba.ConnectionTest do
   use ExUnit.Case, async: true
 
+  import Columba.Eventually
+
   alias Columba.Connection
   alias Columba.ScriptedServer
 
@@ -860,18 +862,5 @@ defmodule Columba.ConnectionTest do
     {_state, data} = :sys.get_state(connection)
 
     data
-  end
-
-  defp wait_until(condition, attempts \\ 400)
-
-  defp wait_until(_condition, 0), do: flunk("the awaited condition never held")
-
-  defp wait_until(condition, attempts) do
-    if condition.() do
-      :ok
-    else
-      Process.sleep(5)
-      wait_until(condition, attempts - 1)
-    end
   end
 end
