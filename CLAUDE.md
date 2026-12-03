@@ -1,0 +1,87 @@
+# CLAUDE.md — Columba
+
+Push notification delivery to APNs and FCM over HTTP/2, built on Mint, written
+to replace Pigeon and Kadabra in `reactmobile-alert-api`. `README.md` is the
+user-facing description: options, results, delivery, connections, telemetry.
+The rules in `/home/tory/work/CLAUDE.md` and
+`/home/tory/work/reactmobile/CLAUDE.md` apply in full.
+
+- **State:** nothing has run against live APNs or FCM. Every fixture is
+  transcribed from vendor documentation. alert-api still sends through Pigeon.
+- **Branch:** no remote. Work on topic branches. `mvp/apns-fcm` has the MVP.
+- **Gate:** `mix verify` (test env), then `mix docs` (dev env) with zero
+  warnings. A public `@spec` names public types only, and docs link only
+  modules that have a `@moduledoc`.
+
+## Modules
+
+Internal modules are `@moduledoc false`. Their roles:
+
+| Module | Role |
+|---|---|
+| `Columba` | `push/3`, `push_many/3`: the delivery loop, run in the caller's process |
+| `Columba.Pool` | supervision tree and the registry reads (`config/1`, `connections/1`, `tasks/1`) |
+| `Columba.Connection` | `:gen_statem` over one Mint HTTP/2 socket |
+| `Columba.Router` | picks a connection from the registry entries |
+| `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
+| `Columba.Service` | behaviour (`request/3`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement |
+| `Columba.Options` | tuning schema shared by both services, and the pool config they build |
+| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS` | pure functions |
+
+## Invariants
+
+- **Reply contract.** `Connection.request/4` answers `{:ok, status, headers,
+  body}` or `{:error, :not_sent | :unconfirmed | :rejected, cause}`.
+  `:not_sent` means the server did not process the request, so `push/3` posts
+  it again under either delivery mode. `:unconfirmed` means it may have.
+  Classify every new failure path by that question.
+- **The connection process stays responsive.** Dials and credential sources
+  run in tasks under the pool's `Task.Supervisor`, socket writes end at
+  `send_timeout`, and deadlines are absolute generic timeouts.
+- **Every Mint call that writes can fail.** Route `{:error, mint, reason}` to
+  `lose/3`. Mint marks its conn closed only for a `:closed` transport error.
+- **Callers bound their own waits.** `Connection.request/4` and
+  `Authorization.fetch/2` monitor through an alias and stop waiting one second
+  after the deadline.
+- **Reads go to ETS.** A push reads the authorization header from registry
+  meta and the connection table from registry entries. The meta is `{header,
+  refresh_at, expire_at}`, which a restarted `Authorization` resumes: APNs
+  reports an error for a second provider token on one connection within 20
+  minutes.
+- **Secrets stay out of inspected terms.** Error messages, telemetry and log
+  lines carry no key, token or raw credential-source answer.
+- **Vendor texts are the source of the tables.** `Columba.APNS.response/3` and
+  `Columba.FCM.response/3` name the pages their reasons and waits come from.
+  Read the page before changing a row.
+- **Log lines** are `Logger.<level>("[Columba] fixed message", key: value)`
+  with every value in metadata.
+
+## Tests
+
+- `Columba.ScriptedServer` (`test/support`) exchanges real HTTP/2 frames. The
+  test scripts every server frame and reads the client's with `request/2` and
+  `next/3`. `pause/1` makes it a peer that stopped reading. `Columba.TestPKI`
+  generates certificates and `Columba.TokenEndpoint` serves the OAuth exchange.
+- Order events with `:sys.suspend/1` or `wait_until/1` on observed state
+  (`state/1`, `data/1`, `entry/2` in `connection_test.exs`).
+- A connection option lives in six places: the schema and `@connection_keys`
+  in `Columba.Options`, `Connection.config()`, the hand-built configs in
+  `connection_test.exs`, `pool_test.exs` and `columba_test.exs`, the defaults
+  assertion in `apns/pool_test.exs`, and the README table.
+- Run a timing-sensitive test file ten times before committing it.
+
+## Gotchas
+
+- `mix comments` budgets 40 words per doc paragraph and flags words such as
+  "never", "cannot", "rather than" and "the reason". A `#` comment directly
+  above `@spec` is flagged: place it above the `defp` it explains.
+- Duration attributes end in their unit (`_ms`, `_s`).
+- Credo flags `list ++ [x]`.
+- NimbleOptions redacts no nested value. Credential options are `type: :any`,
+  validated in the service module, with messages that leave the value out.
+- `:public_key.pkix_test_data/1` needs `digest: :sha256`.
+- The driver queue absorbs the first write to a stalled socket. A blocked-write
+  test posts a large request, then the one that blocks.
+- Mint answers a GOAWAY with `NO_ERROR` as `{:ok, …}` and exposes no accessor
+  for its debug data. Only a GOAWAY with an error code reaches the `:drain`
+  event's `:detail`.

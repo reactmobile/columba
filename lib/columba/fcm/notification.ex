@@ -5,7 +5,8 @@ defmodule Columba.FCM.Notification do
   `target` names the recipient with the key the FCM `Message` resource uses
   for it:
 
-    * `{:token, token}` - a registration token.
+    * `{:token, token}` - a registration token. The `Message` reference
+      marks the field deprecated in favour of `fid`.
     * `{:fid, fid}` - a Firebase Installation ID.
     * `{:topic, name}` - a topic name, without the `/topics/` prefix.
     * `{:condition, expression}` - a condition over topics.
