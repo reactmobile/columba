@@ -71,5 +71,130 @@ defmodule Columba.Telemetry do
 
   The `:reason` of an error is the failure `Columba.Error` reports in the
   `detail` of `:no_authorization`.
+
+  ## Logging
+
+  `attach_default_logger/0` logs the connection and authorization events,
+  except the PINGs.
   """
+
+  require Logger
+
+  @logged [
+    [:columba, :connection, :up],
+    [:columba, :connection, :dial_error],
+    [:columba, :connection, :drain],
+    [:columba, :connection, :down],
+    [:columba, :authorization, :refresh],
+    [:columba, :authorization, :error],
+    [:columba, :authorization, :expired]
+  ]
+
+  @reason_limit 500
+
+  @doc """
+  Attaches a handler that logs connection and authorization events.
+
+  A connection coming up, a drain and an authorization refresh are logged at
+  `:info`. A failed dial, a connection going down, a failed credential source
+  and an expired authorization are logged at `:warning`.
+  """
+  @spec attach_default_logger() :: :ok | {:error, :already_exists}
+  def attach_default_logger do
+    :telemetry.attach_many(__MODULE__, @logged, &__MODULE__.log/4, nil)
+  end
+
+  @doc """
+  Detaches the handler `attach_default_logger/0` attached.
+  """
+  @spec detach_default_logger() :: :ok | {:error, :not_found}
+  def detach_default_logger, do: :telemetry.detach(__MODULE__)
+
+  @doc false
+  @spec log([atom()], map(), map(), term()) :: :ok
+  def log([:columba, :connection, :up], %{duration: duration}, metadata, _config) do
+    Logger.info(fn -> [connection(metadata), " is up after ", ms(duration), " ms"] end)
+  end
+
+  def log([:columba, :connection, :dial_error], measurements, metadata, _config) do
+    %{duration: duration, failures: failures} = measurements
+
+    Logger.warning(fn ->
+      [
+        connection(metadata),
+        " failed to dial after ",
+        ms(duration),
+        " ms: ",
+        reason(metadata),
+        " (failure #{failures} in a row)"
+      ]
+    end)
+  end
+
+  def log([:columba, :connection, :drain], measurements, metadata, _config) do
+    %{in_flight: in_flight, queued: queued} = measurements
+
+    Logger.info(fn ->
+      [
+        connection(metadata),
+        " is draining: ",
+        reason(metadata),
+        ", #{in_flight} in flight, #{queued} handed back"
+      ]
+    end)
+  end
+
+  def log([:columba, :connection, :down], measurements, metadata, _config) do
+    %{in_flight: in_flight, queued: queued} = measurements
+
+    Logger.warning(fn ->
+      [
+        connection(metadata),
+        " is down: ",
+        reason(metadata),
+        ", failing #{in_flight} in flight and #{queued} queued"
+      ]
+    end)
+  end
+
+  def log([:columba, :authorization, :refresh], %{duration: duration}, metadata, _config) do
+    seconds = div(metadata.lifetime, 1_000)
+
+    Logger.info(fn ->
+      [authorization(metadata), " refreshed in ", ms(duration), " ms, held for #{seconds} s"]
+    end)
+  end
+
+  def log([:columba, :authorization, :error], measurements, metadata, _config) do
+    %{duration: duration, failures: failures} = measurements
+
+    Logger.warning(fn ->
+      [
+        authorization(metadata),
+        " failed after ",
+        ms(duration),
+        " ms: ",
+        reason(metadata),
+        " (failure #{failures} in a row)"
+      ]
+    end)
+  end
+
+  def log([:columba, :authorization, :expired], _measurements, metadata, _config) do
+    Logger.warning(fn -> [authorization(metadata), " expired"] end)
+  end
+
+  defp connection(%{pool: pool, slot: slot, endpoint: {_scheme, host, port}}) do
+    "Columba #{inspect(pool)} connection #{slot} to #{host}:#{port}"
+  end
+
+  defp authorization(%{pool: pool}), do: "Columba #{inspect(pool)} authorization"
+
+  defp reason(%{reason: reason}), do: inspect(reason, printable_limit: @reason_limit)
+
+  defp ms(native) do
+    native
+    |> System.convert_time_unit(:native, :millisecond)
+    |> Integer.to_string()
+  end
 end
