@@ -1,6 +1,35 @@
 defmodule Columba do
   @moduledoc """
   Push notification delivery to APNs and FCM over HTTP/2.
+
+  A pool holds the connections for one push credential. It starts under the
+  application's supervisor through `Columba.APNS` or `Columba.FCM`:
+
+      children = [
+        {Columba.APNS,
+         name: MyApp.APNS,
+         authentication: {:token, key: p8, key_id: "ABC123DEFG", team_id: "DEF123GHIJ"}},
+        {Columba.FCM, name: MyApp.FCM, authentication: {:service_account, json}}
+      ]
+
+  `push/3` sends one notification through a pool and returns the service's
+  verdict:
+
+      notification =
+        device_token
+        |> Columba.APNS.Notification.new("com.example.MyApp")
+        |> Columba.APNS.Notification.put_aps("alert", "Front door opened")
+
+      case Columba.push(MyApp.APNS, notification) do
+        {:ok, %Columba.Receipt{}} -> :sent
+        {:error, %Columba.Error{class: :invalid_token}} -> :drop_the_token
+        {:error, %Columba.Error{class: :rejected}} -> :fix_the_notification
+        {:error, %Columba.Error{class: :unavailable}} -> :send_again_later
+        {:error, %Columba.Error{class: :unconfirmed}} -> :possibly_delivered
+      end
+
+  `push_many/3` sends a list under one budget. `Columba.Error` describes the
+  error classes and `Columba.Telemetry` the events.
   """
 
   alias Columba.Authorization
@@ -17,6 +46,9 @@ defmodule Columba do
   @longest_pause_ms 500
   @default_max_concurrency 1_000
   @batch_grace_ms 5_000
+
+  @typedoc "The name a pool runs under, its `:name` option."
+  @type pool :: atom()
 
   @type notification :: Columba.APNS.Notification.t() | Columba.FCM.Notification.t()
 
@@ -53,7 +85,7 @@ defmodule Columba do
 
   Raises `ArgumentError` when no pool runs under `pool`.
   """
-  @spec push(Pool.name(), notification(), [option()]) :: result()
+  @spec push(pool(), notification(), [option()]) :: result()
   def push(pool, notification, opts \\ []) do
     plan = plan(pool, opts)
 
@@ -79,7 +111,7 @@ defmodule Columba do
 
   Raises `ArgumentError` when no pool runs under `pool`.
   """
-  @spec push_many(Pool.name(), [notification()], [option() | {:max_concurrency, pos_integer()}]) ::
+  @spec push_many(pool(), [notification()], [option() | {:max_concurrency, pos_integer()}]) ::
           [result()]
   def push_many(pool, notifications, opts \\ []) do
     plan = plan(pool, opts)

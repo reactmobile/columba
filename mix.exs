@@ -10,7 +10,8 @@ defmodule Columba.MixProject do
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
       deps: deps(),
-      dialyzer: dialyzer()
+      dialyzer: dialyzer(),
+      docs: docs()
     ]
   end
 
@@ -45,6 +46,19 @@ defmodule Columba.MixProject do
       plt_core_path: "priv/plts",
       plt_add_apps: [:mix, :ex_unit],
       flags: [:error_handling, :extra_return, :missing_return]
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      extras: ["README.md"],
+      groups_for_modules: [
+        Services: [Columba.APNS, Columba.FCM],
+        Notifications: [Columba.APNS.Notification, Columba.FCM.Notification],
+        Results: [Columba.Receipt, Columba.Error],
+        Observability: [Columba.Telemetry]
+      ]
     ]
   end
 

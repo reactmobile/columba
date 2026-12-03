@@ -1,6 +1,24 @@
 defmodule Columba.FCM do
   @moduledoc """
   Firebase Cloud Messaging, through the HTTP v1 API.
+
+  A pool starts from `child_spec/1` or `start_link/1` and carries
+  `Columba.FCM.Notification` structs for `Columba.push/3`.
+
+      {Columba.FCM,
+       name: MyApp.FCM,
+       authentication: {:service_account, File.read!("service-account.json")}}
+
+  With `:service_account` authentication the pool signs an RS256 assertion
+  and exchanges it for an access token at the account's `token_uri`. The
+  token is replaced at five sixths of the lifetime the endpoint grants.
+
+  With `:source` authentication the pool calls the given function for each
+  token, on the same schedule.
+
+  `UNAVAILABLE` and `INTERNAL` verdicts carry a `retry_after_ms` of one
+  second, and `QUOTA_EXCEEDED` one of a minute. A `retry-after` response
+  header in seconds takes their place.
   """
 
   @behaviour Columba.Service
