@@ -180,6 +180,20 @@ defmodule ColumbaTest do
               }} = Columba.push(pool, notification())
     end
 
+    test "returns rejected for a notification field that is no string", %{pool: pool} do
+      malformed = %{notification() | collapse_id: 42}
+
+      assert Columba.push(pool, malformed) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :invalid_header,
+                  detail: {:invalid_header, "apns-collapse-id"}
+                }}
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
     test "returns an unavailable verdict that names no wait", %{pool: pool} do
       push = Task.async(fn -> Columba.push(pool, notification()) end)
       {peer, request} = next_request()

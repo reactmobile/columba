@@ -96,6 +96,9 @@ Internal modules are `@moduledoc false`. Their roles:
 - `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
   and a key file with its decoded entries. `Columba.Dial.reason/1` reports
   the option's name alone. Pass every `connect` error through it.
+- HPAX raises for a header name or value that is no string, inside the
+  process that calls `Mint.HTTP2.request/5`. `Connection.request/4` checks
+  both in the caller and answers `:rejected`.
 - The driver queue absorbs the first write to a stalled socket. A blocked-write
   test posts a large request, then the one that blocks.
 - Mint answers a GOAWAY with `NO_ERROR` as `{:ok, …}` and exposes no accessor

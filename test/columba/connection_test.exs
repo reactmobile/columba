@@ -132,6 +132,25 @@ defmodule Columba.ConnectionTest do
     end
   end
 
+  describe "a request with a header value that is no string" do
+    test "is answered rejected and leaves the requests in flight", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      innocent = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      headers = [{"apns-topic", "com.example.MyApp"}, {"apns-collapse-id", 42}]
+      malformed = {"/3/device/bb", headers, "{}"}
+      deadline = from_now(1_000)
+
+      assert Connection.request(connection, malformed, deadline, deadline) ==
+               {:error, :rejected, {:invalid_header, "apns-collapse-id"}}
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(innocent) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+    end
+  end
+
   describe "a new connection" do
     test "announces that it takes no pushed streams", context do
       _connection = start_connection(context)

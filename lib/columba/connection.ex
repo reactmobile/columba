@@ -90,6 +90,10 @@ defmodule Columba.Connection do
   flow-control window is exhausted. A request Mint refuses to encode is
   answered `{:error, :rejected, reason}`.
 
+  A header whose name or value is no string is answered `{:error, :rejected,
+  {:invalid_header, name}}` in the calling process, and the request stays
+  there.
+
   A connection that received nothing for `validate_after` pings before it
   posts the next request, and when a request in flight reaches `reply_by`.
 
@@ -109,7 +113,19 @@ defmodule Columba.Connection do
   streams, closes and dials again.
   """
   @spec request(pid(), Service.request(), integer(), integer()) :: reply()
-  def request(connection, {path, headers, body}, send_by, reply_by) do
+  def request(connection, {_path, headers, _body} = request, send_by, reply_by) do
+    headers
+    |> Enum.find(&unencodable?/1)
+    |> submit(connection, request, send_by, reply_by)
+  end
+
+  defp unencodable?({name, value}), do: not (is_binary(name) and is_binary(value))
+
+  defp submit({name, _value}, _connection, _request, _send_by, _reply_by) do
+    {:error, :rejected, {:invalid_header, name}}
+  end
+
+  defp submit(nil, connection, {path, headers, body}, send_by, reply_by) do
     alias = Process.monitor(connection, alias: :reply_demonitor)
     :gen_statem.cast(connection, {:request, alias, path, headers, body, send_by, reply_by})
     now = System.monotonic_time(:millisecond)
