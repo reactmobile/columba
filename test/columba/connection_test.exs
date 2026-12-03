@@ -1133,6 +1133,85 @@ defmodule Columba.ConnectionTest do
     end
   end
 
+  describe "a dial that :ssl refuses for its options" do
+    setup do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      events = [[:columba, :connection, :dial_error]]
+      telemetry = :telemetry_test.attach_event_handlers(self(), events)
+      on_exit(fn -> :telemetry.detach(telemetry) end)
+
+      %{pki: pki, listener: listener, telemetry: telemetry}
+    end
+
+    defp refusal(context, transport_opts) do
+      %{listener: listener, telemetry: telemetry, registry: registry} = context
+      endpoint = {:https, "localhost", listener.port}
+      _connection = start_connection(context, endpoint: endpoint, transport_opts: transport_opts)
+
+      assert_receive {[:columba, :connection, :dial_error], ^telemetry, _measurements,
+                      %{pool: ^registry, reason: reason}},
+                     1_000
+
+      reason
+    end
+
+    defp pem(der), do: :public_key.pem_encode([{:PrivateKeyInfo, der, :not_encrypted}])
+
+    test "names a refused key option and leaves its value out", context do
+      transport_opts = Keyword.put(context.pki.client, :key, pem("first private key"))
+
+      assert refusal(context, transport_opts) == {:options, :key}
+    end
+
+    test "names a refused key among certs_keys and leaves its value out", context do
+      %{pki: pki} = context
+      pair = %{cert: pki.client[:cert], key: pem("first private key")}
+
+      transport_opts =
+        pki.client
+        |> Keyword.drop([:cert, :key])
+        |> Keyword.put(:certs_keys, [pair])
+
+      assert refusal(context, transport_opts) == {:options, :key}
+    end
+
+    @tag :tmp_dir
+    test "names a key file with two keys and leaves their bytes out", context do
+      %{pki: pki, tmp_dir: tmp_dir} = context
+      keyfile = Path.join(tmp_dir, "two-keys.pem")
+      File.write!(keyfile, pem("first private key") <> pem("second private key"))
+
+      transport_opts =
+        pki.client
+        |> Keyword.delete(:key)
+        |> Keyword.put(:keyfile, keyfile)
+
+      assert refusal(context, transport_opts) == {:options, :keyfile}
+    end
+
+    @tag :tmp_dir
+    test "reports a missing certificate file with its path and POSIX error", context do
+      %{pki: pki, tmp_dir: tmp_dir} = context
+      certfile = Path.join(tmp_dir, "absent.pem")
+      path = String.to_charlist(certfile)
+
+      transport_opts =
+        pki.client
+        |> Keyword.delete(:cert)
+        |> Keyword.put(:certfile, certfile)
+
+      assert refusal(context, transport_opts) == {:options, {:certfile, path, {:error, :enoent}}}
+    end
+
+    test "names an engine key without an id and leaves the key out", context do
+      transport_opts =
+        Keyword.put(context.pki.client, :key, %{algorithm: :ecdsa, engine: "secret"})
+
+      assert refusal(context, transport_opts) == {:options, :key}
+    end
+  end
+
   describe "a TLS endpoint" do
     setup do
       pki = TestPKI.generate()

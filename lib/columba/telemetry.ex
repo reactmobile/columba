@@ -50,6 +50,11 @@ defmodule Columba.Telemetry do
       Measurements `:in_flight` and `:queued`, the requests it failed.
       Metadata `:reason`.
 
+  The `:reason` of a dial error is the transport's error. A socket option
+  `:ssl` refuses is `{:options, name}`, with the option's value left out. A
+  certificate or key file `:ssl` fails to read is `{:options, {name, path,
+  {:error, posix}}}`.
+
   The `:reason` of a drain is `:goaway` after the server's GOAWAY and
   `:recycling` after `:max_consecutive_timeouts` unanswered requests.
 

@@ -89,6 +89,9 @@ Internal modules are `@moduledoc false`. Their roles:
 - NimbleOptions redacts no nested value. Credential options are `type: :any`,
   validated in the service module, with messages that leave the value out.
 - `:public_key.pkix_test_data/1` needs `digest: :sha256`.
+- `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
+  and a key file with its decoded entries. `Connection.cause/1` reports the
+  option's name alone.
 - The driver queue absorbs the first write to a stalled socket. A blocked-write
   test posts a large request, then the one that blocks.
 - Mint answers a GOAWAY with `NO_ERROR` as `{:ok, …}` and exposes no accessor
