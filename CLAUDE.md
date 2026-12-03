@@ -8,6 +8,9 @@ The rules in `/home/tory/work/CLAUDE.md` and
 
 - **State:** nothing has run against live APNs or FCM. Every fixture is
   transcribed from vendor documentation. alert-api still sends through Pigeon.
+- **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's live branch
+  runs Elixir 1.18.3 on OTP 26, and the suite passes there once `elixir:`
+  admits it.
 - **Branch:** no remote. Work on topic branches. `mvp/apns-fcm` has the MVP.
 - **Gate:** `mix verify` (test env), then `mix docs` (dev env) with zero
   warnings. A public `@spec` names public types only, and docs link only
