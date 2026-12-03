@@ -1,0 +1,166 @@
+defmodule Columba.AuthorizationTest do
+  use ExUnit.Case, async: true
+
+  import Columba.Eventually
+
+  alias Columba.Authorization
+
+  setup context do
+    registry = Module.concat(context.module, context.test)
+    start_supervised!({Registry, keys: :unique, name: registry})
+    tasks = start_supervised!(Task.Supervisor)
+    test = self()
+
+    source = fn ->
+      send(test, {:source, self()})
+
+      receive do
+        {:answer, answer} -> answer
+        :crash -> raise "the source crashed"
+      end
+    end
+
+    config = %{registry: registry, tasks: tasks, source: source, backoff_min: 10, backoff_max: 40}
+
+    %{registry: registry, config: config}
+  end
+
+  defp from_now(ms), do: System.monotonic_time(:millisecond) + ms
+
+  defp next_source do
+    assert_receive {:source, task}, 2_000
+
+    task
+  end
+
+  defp answer(answer) do
+    task = next_source()
+    send(task, {:answer, answer})
+
+    System.monotonic_time(:millisecond)
+  end
+
+  defp published(registry), do: Registry.meta(registry, :authorization)
+
+  test "publishes the source's authorization for lock-free reads", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+
+    answer({:ok, "bearer first", 60_000})
+
+    wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+    assert Authorization.fetch(registry, from_now(0)) == {:ok, "bearer first"}
+  end
+
+  test "fetch/2 waits for the first authorization", %{registry: registry, config: config} do
+    start_supervised!({Authorization, config})
+    task = next_source()
+    waiting = Task.async(fn -> Authorization.fetch(registry, from_now(2_000)) end)
+
+    refute Task.yield(waiting, 50)
+
+    send(task, {:answer, {:ok, "bearer first", 60_000}})
+
+    assert Task.await(waiting) == {:ok, "bearer first"}
+  end
+
+  test "fetch/2 answers every waiting caller", %{registry: registry, config: config} do
+    start_supervised!({Authorization, config})
+    task = next_source()
+
+    waiting =
+      for _caller <- 1..5 do
+        Task.async(fn -> Authorization.fetch(registry, from_now(2_000)) end)
+      end
+
+    wait_until(fn ->
+      {_state, data} = registry |> authorization() |> :sys.get_state()
+
+      MapSet.size(data.waiters) == 5
+    end)
+
+    send(task, {:answer, {:ok, "bearer first", 60_000}})
+
+    assert Task.await_many(waiting) == List.duplicate({:ok, "bearer first"}, 5)
+  end
+
+  test "fetch/2 returns the deadline error when no authorization arrives in time", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+    _unanswered = next_source()
+
+    assert Authorization.fetch(registry, from_now(50)) == {:error, :deadline}
+  end
+
+  test "fetch/2 returns the down error when no authorization process runs", context do
+    assert Authorization.fetch(context.registry, from_now(50)) == {:error, :down}
+  end
+
+  test "asks the source again after five sixths of the lifetime", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+
+    first_at = answer({:ok, "bearer first", 240})
+    second_at = answer({:ok, "bearer second", 60_000})
+
+    assert second_at - first_at >= 195
+    wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
+  end
+
+  test "keeps the authorization through a failed refresh and clears it when its lifetime ends",
+       %{registry: registry, config: config} do
+    start_supervised!({Authorization, config})
+    first_at = answer({:ok, "bearer first", 600})
+    wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+
+    answer({:error, :unreachable})
+
+    assert published(registry) == {:ok, "bearer first"}
+
+    _unanswered = next_source()
+    wait_until(fn -> published(registry) == :error end)
+
+    assert System.monotonic_time(:millisecond) - first_at >= 595
+    assert Authorization.fetch(registry, from_now(20)) == {:error, :deadline}
+  end
+
+  test "asks a failing source again, waiting longer each time", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+
+    first_at = answer({:error, :unreachable})
+    second_at = answer({:error, :unreachable})
+    third_at = answer({:error, :unreachable})
+    answer({:ok, "bearer fourth", 60_000})
+
+    assert third_at - second_at >= 5
+    assert second_at >= first_at
+    wait_until(fn -> published(registry) == {:ok, "bearer fourth"} end)
+  end
+
+  test "asks again when the source crashes", %{registry: registry, config: config} do
+    start_supervised!({Authorization, config})
+    task = next_source()
+
+    send(task, :crash)
+    answer({:ok, "bearer second", 60_000})
+
+    wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
+  end
+
+  test "treats an answer outside the source contract as a failure", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+
+    answer({:ok, :not_a_header, 60_000})
+    answer({:ok, "bearer second", 60_000})
+
+    wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
+  end
+
+  defp authorization(registry) do
+    [{pid, _value}] = Registry.lookup(registry, :authorization)
+
+    pid
+  end
+end

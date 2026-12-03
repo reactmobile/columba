@@ -1,0 +1,172 @@
+defmodule Columba.Authorization do
+  @moduledoc false
+
+  @behaviour :gen_statem
+
+  alias Columba.Backoff
+
+  @reply_grace_ms 1_000
+
+  defstruct [:config, :fetch, waiters: MapSet.new(), failures: 0]
+
+  @typedoc """
+  Produces an `authorization` header value and how long the service accepts
+  it, in milliseconds.
+  """
+  @type source :: (-> {:ok, String.t(), pos_integer()} | {:error, term()})
+
+  @type config :: %{
+          registry: Registry.registry(),
+          tasks: Supervisor.supervisor(),
+          source: source(),
+          backoff_min: pos_integer(),
+          backoff_max: pos_integer()
+        }
+
+  @spec child_spec(config()) :: Supervisor.child_spec()
+  def child_spec(config), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [config]}}
+
+  @spec start_link(config()) :: :gen_statem.start_ret()
+  def start_link(config), do: :gen_statem.start_link(__MODULE__, config, [])
+
+  @doc """
+  Returns the pool's current `authorization` header value.
+
+  The value is read from the registry. While none is published the caller
+  waits for the next one until `deadline`, a monotonic time in milliseconds.
+  """
+  @spec fetch(Registry.registry(), integer()) :: {:ok, String.t()} | {:error, :deadline | :down}
+  def fetch(registry, deadline) do
+    case Registry.meta(registry, :authorization) do
+      {:ok, authorization} ->
+        {:ok, authorization}
+
+      :error ->
+        registry
+        |> Registry.lookup(:authorization)
+        |> await(deadline)
+    end
+  end
+
+  @impl :gen_statem
+  def callback_mode, do: [:handle_event_function, :state_enter]
+
+  @impl :gen_statem
+  def init(config) do
+    Process.set_label({__MODULE__, config.registry})
+    {:ok, _owner} = Registry.register(config.registry, :authorization, nil)
+
+    {:ok, :fetching, %__MODULE__{config: config}}
+  end
+
+  @impl :gen_statem
+  def handle_event(:enter, _previous, :fetching, data) do
+    fetch = Task.Supervisor.async_nolink(data.config.tasks, data.config.source)
+
+    {:keep_state, %{data | fetch: fetch}}
+  end
+
+  def handle_event(:enter, _previous, :backoff, data) do
+    %{backoff_min: shortest, backoff_max: longest} = data.config
+    delay = Backoff.delay_ms(data.failures, shortest, longest)
+
+    {:keep_state_and_data, [{:state_timeout, delay, :refetch}]}
+  end
+
+  def handle_event(:enter, _previous, :holding, _data), do: :keep_state_and_data
+
+  def handle_event(:state_timeout, :refetch, :backoff, data), do: {:next_state, :fetching, data}
+
+  def handle_event(
+        :info,
+        {ref, {:ok, authorization, lifetime}},
+        :fetching,
+        %{fetch: %Task{ref: ref}} = data
+      )
+      when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 do
+    Process.demonitor(ref, [:flush])
+    :ok = Registry.put_meta(data.config.registry, :authorization, authorization)
+    Enum.each(data.waiters, &reply(&1, {:ok, authorization}))
+    answered = for alias <- data.waiters, do: {{:timeout, {:await, alias}}, :cancel}
+    refresh = {{:timeout, :refresh}, div(lifetime * 5, 6), :refresh}
+    expiry = {{:timeout, :expire}, lifetime, :expire}
+    data = %{data | fetch: nil, waiters: MapSet.new(), failures: 0}
+
+    {:next_state, :holding, data, [refresh, expiry | answered]}
+  end
+
+  def handle_event(:info, {ref, _failure}, :fetching, %{fetch: %Task{ref: ref}} = data) do
+    Process.demonitor(ref, [:flush])
+
+    {:next_state, :backoff, %{data | fetch: nil, failures: data.failures + 1}}
+  end
+
+  def handle_event(
+        :info,
+        {:DOWN, ref, :process, _pid, _reason},
+        :fetching,
+        %{fetch: %Task{ref: ref}} = data
+      ) do
+    {:next_state, :backoff, %{data | fetch: nil, failures: data.failures + 1}}
+  end
+
+  def handle_event({:timeout, :refresh}, :refresh, :holding, data) do
+    {:next_state, :fetching, data}
+  end
+
+  def handle_event({:timeout, :expire}, :expire, _state, data) do
+    :ok = Registry.delete_meta(data.config.registry, :authorization)
+
+    :keep_state_and_data
+  end
+
+  def handle_event(:cast, {:await, alias, deadline}, _state, data) do
+    case Registry.meta(data.config.registry, :authorization) do
+      {:ok, authorization} ->
+        reply(alias, {:ok, authorization})
+
+        :keep_state_and_data
+
+      :error ->
+        expiry = {{:timeout, {:await, alias}}, deadline, :expired, [abs: true]}
+
+        {:keep_state, %{data | waiters: MapSet.put(data.waiters, alias)}, [expiry]}
+    end
+  end
+
+  def handle_event({:timeout, {:await, alias}}, :expired, _state, data) do
+    reply(alias, {:error, :deadline})
+
+    {:keep_state, %{data | waiters: MapSet.delete(data.waiters, alias)}}
+  end
+
+  def handle_event(:info, _stale, _state, _data), do: :keep_state_and_data
+
+  defp await([], _deadline), do: {:error, :down}
+
+  defp await([{server, _value}], deadline) do
+    alias = Process.monitor(server, alias: :reply_demonitor)
+    :gen_statem.cast(server, {:await, alias, deadline})
+    now = System.monotonic_time(:millisecond)
+    wait = max(deadline - now, 0) + @reply_grace_ms
+
+    receive do
+      {^alias, reply} -> reply
+      {:DOWN, ^alias, :process, _pid, _reason} -> {:error, :down}
+    after
+      wait -> abandoned(alias)
+    end
+  end
+
+  defp abandoned(alias) do
+    Process.demonitor(alias, [:flush])
+
+    receive do
+      {^alias, reply} -> reply
+    after
+      0 -> {:error, :deadline}
+    end
+  end
+
+  defp reply(alias, reply), do: send(alias, {alias, reply})
+end
