@@ -13,7 +13,10 @@ defmodule Columba.ConnectionTest do
         connect_timeout: 1_000,
         backoff_min: 10,
         backoff_max: 100,
-        drain_timeout: 1_000
+        drain_timeout: 1_000,
+        ping_timeout: 1_000,
+        ping_interval: 30_000,
+        validate_after: 5_000
       },
       Map.new(overrides)
     )
@@ -586,6 +589,118 @@ defmodule Columba.ConnectionTest do
 
       assert Task.await(call) == {:error, :rejected, {:exceeds_window_size, :request, 10}}
       refute ScriptedServer.next?(peer, :request, 100)
+    end
+  end
+
+  describe "the first ping" do
+    test "unanswered for ping_timeout drops the connection and answers not_sent", context do
+      connection = start_connection(context, ping_timeout: 100)
+      peer = ScriptedServer.accept(context.listener, auto_pong: false)
+      call = async_request(connection, "/3/device/aa")
+
+      assert Task.await(call) == {:error, :not_sent, {:connection_lost, :ping_timeout}}
+      assert ScriptedServer.next(peer, :closed) == nil
+      assert is_pid(ScriptedServer.accept(context.listener))
+    end
+  end
+
+  describe "a connection silent for validate_after" do
+    setup context do
+      overrides = [validate_after: 50, ping_timeout: Map.get(context, :ping_timeout, 1_000)]
+      connection = start_connection(context, overrides)
+      peer = ScriptedServer.accept(context.listener)
+      _first = ScriptedServer.next(peer, :ping)
+      wait_until(fn -> state(connection) == :idle end)
+
+      %{connection: connection, peer: peer}
+    end
+
+    test "pings before posting the next request", %{connection: connection, peer: peer} do
+      :ok = ScriptedServer.auto_pong(peer, false)
+      call = async_request(connection, "/3/device/aa")
+      opaque = ScriptedServer.next(peer, :ping)
+
+      refute ScriptedServer.next?(peer, :request, 100)
+
+      :ok = ScriptedServer.pong(peer, opaque)
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+
+    test "pings when a request in flight reaches reply_by", %{connection: connection, peer: peer} do
+      :ok = ScriptedServer.ping(peer, "abcdefgh")
+      wait_until(fn -> state(connection) == :ready end)
+      call = async_request(connection, "/3/device/aa", reply_by: 150)
+      _request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.auto_pong(peer, false)
+
+      assert Task.await(call) == {:error, :unconfirmed, :deadline}
+
+      opaque = ScriptedServer.next(peer, :ping)
+
+      assert state(connection) == :validating
+
+      :ok = ScriptedServer.pong(peer, opaque)
+      wait_until(fn -> state(connection) == :ready end)
+    end
+
+    @tag ping_timeout: 100
+    test "answers not_sent and redials when that ping goes unanswered", context do
+      %{connection: connection, peer: peer, listener: listener} = context
+      :ok = ScriptedServer.auto_pong(peer, false)
+      call = async_request(connection, "/3/device/aa")
+
+      assert Task.await(call) == {:error, :not_sent, {:connection_lost, :ping_timeout}}
+      assert is_pid(ScriptedServer.accept(listener))
+    end
+  end
+
+  describe "a silent connection" do
+    test "returns to ready on any frame from the server", context do
+      connection = start_connection(context, validate_after: 300)
+      peer = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :idle end)
+
+      :ok = ScriptedServer.ping(peer, "abcdefgh")
+      _pong = ScriptedServer.next(peer, :pong)
+
+      assert state(connection) == :ready
+    end
+  end
+
+  describe "a connection within validate_after of its last frame" do
+    test "posts a request without pinging first", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      _first = ScriptedServer.next(peer, :ping)
+      _call = async_request(connection, "/3/device/aa")
+      _request = ScriptedServer.request(peer)
+
+      refute ScriptedServer.next?(peer, :ping, 50)
+    end
+  end
+
+  describe "keepalive" do
+    test "pings a connection silent for ping_interval, again and again", context do
+      _connection = start_connection(context, ping_interval: 60)
+      peer = ScriptedServer.accept(context.listener)
+
+      pings = for _ping <- 1..3, do: ScriptedServer.next(peer, :ping)
+
+      assert pings |> Enum.uniq() |> length() == 3
+    end
+
+    test "drops a connection whose ping goes unanswered", context do
+      connection = start_connection(context, ping_interval: 60, ping_timeout: 100)
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/aa")
+      _request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.auto_pong(peer, false)
+
+      assert Task.await(call) == {:error, :unconfirmed, {:connection_lost, :ping_timeout}}
+      assert is_pid(ScriptedServer.accept(context.listener))
     end
   end
 

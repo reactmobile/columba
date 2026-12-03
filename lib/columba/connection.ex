@@ -29,7 +29,10 @@ defmodule Columba.Connection do
           connect_timeout: pos_integer(),
           backoff_min: pos_integer(),
           backoff_max: pos_integer(),
-          drain_timeout: pos_integer()
+          drain_timeout: pos_integer(),
+          ping_timeout: pos_integer(),
+          ping_interval: timeout(),
+          validate_after: timeout()
         }
 
   @type reply ::
@@ -60,6 +63,12 @@ defmodule Columba.Connection do
   A request stays queued while the server's stream limit or the connection
   flow-control window is exhausted. A request Mint refuses to encode is
   answered `{:error, :rejected, reason}`.
+
+  A connection that received nothing for `validate_after` pings before it
+  posts the next request, and when a request in flight reaches `reply_by`.
+
+  A connection that received nothing for `ping_interval` pings unprompted.
+  A ping unanswered for `ping_timeout` counts as a lost connection.
   """
   @spec request(pid(), Service.request(), integer(), integer()) :: reply()
   def request(connection, {path, headers, body}, send_by, reply_by) do
@@ -100,7 +109,32 @@ defmodule Columba.Connection do
     {:keep_state_and_data, [{:state_timeout, data.config.drain_timeout, :undrained}]}
   end
 
+  def handle_event(:enter, _previous, :validating, data) do
+    {:keep_state_and_data, [{:state_timeout, data.config.ping_timeout, :unanswered}]}
+  end
+
+  def handle_event(:enter, _previous, :ready, data) do
+    {:keep_state_and_data, silence_timers(data.config)}
+  end
+
   def handle_event(:enter, _previous, _state, _data), do: :keep_state_and_data
+
+  def handle_event(:state_timeout, :unanswered, :validating, data) do
+    lose(data, :ping_timeout, [])
+  end
+
+  def handle_event({:timeout, :stale}, :stale, :ready, data), do: {:next_state, :idle, data}
+
+  def handle_event({:timeout, :stale}, :stale, _state, _data), do: :keep_state_and_data
+
+  def handle_event({:timeout, :keepalive}, :keepalive, state, data)
+      when state in [:ready, :idle] do
+    validate(data)
+  end
+
+  def handle_event({:timeout, :keepalive}, :keepalive, _state, _data), do: :keep_state_and_data
+
+  def handle_event(:internal, :validate, :idle, data), do: validate(data)
 
   def handle_event(:state_timeout, :undrained, :draining, data) do
     Enum.each(data.streams, fn {_ref, stream} ->
@@ -169,7 +203,7 @@ defmodule Columba.Connection do
 
     expiry = {{:timeout, {:send_by, alias}}, send_by, :expired, [abs: true]}
 
-    {:keep_state, data, [expiry | flush_actions(state)]}
+    {:keep_state, data, [expiry | next_actions(state)]}
   end
 
   def handle_event({:timeout, {:send_by, alias}}, :expired, _state, data) do
@@ -193,7 +227,7 @@ defmodule Columba.Connection do
         reply(stream.alias, {:error, :unconfirmed, :deadline})
         data = %{data | mint: cancel(data.mint, ref), streams: streams}
 
-        settle(state, :open, data, [])
+        expired(state, data)
     end
   end
 
@@ -206,10 +240,12 @@ defmodule Columba.Connection do
 
   def handle_event(:internal, :flush, _state, _data), do: :keep_state_and_data
 
-  def handle_event(:info, message, state, data) when state in [:validating, :ready, :draining] do
+  def handle_event(:info, message, state, data)
+      when state in [:validating, :ready, :idle, :draining] do
     case HTTP2.stream(data.mint, message) do
       {:ok, mint, responses} ->
-        {data, actions} = Enum.reduce(responses, {%{data | mint: mint}, []}, &response/2)
+        heard = heard_actions(state, data.config)
+        {data, actions} = Enum.reduce(responses, {%{data | mint: mint}, heard}, &response/2)
         line = line(mint)
 
         settle(state, line, data, actions)
@@ -271,8 +307,28 @@ defmodule Columba.Connection do
     floor + :rand.uniform(ceiling - floor + 1) - 1
   end
 
-  defp flush_actions(:ready), do: [{:next_event, :internal, :flush}]
-  defp flush_actions(_state), do: []
+  defp validate(data) do
+    opaque = :crypto.strong_rand_bytes(8)
+
+    case HTTP2.ping(data.mint, opaque) do
+      {:ok, mint, ping} -> {:next_state, :validating, %{data | mint: mint, ping: ping}}
+      {:error, mint, %{reason: reason}} -> lose(%{data | mint: mint}, reason, [])
+    end
+  end
+
+  defp silence_timers(config) do
+    [
+      {{:timeout, :stale}, config.validate_after, :stale},
+      {{:timeout, :keepalive}, config.ping_interval, :keepalive}
+    ]
+  end
+
+  defp heard_actions(:ready, config), do: silence_timers(config)
+  defp heard_actions(_state, _config), do: []
+
+  defp next_actions(:ready), do: [{:next_event, :internal, :flush}]
+  defp next_actions(:idle), do: [{:next_event, :internal, :validate}]
+  defp next_actions(_state), do: []
 
   defp line(mint) do
     cond do
@@ -293,6 +349,12 @@ defmodule Columba.Connection do
 
   defp fail(_state, _line, data, actions, reason), do: lose(data, reason, actions)
 
+  defp expired(:draining, %{streams: streams} = data) when map_size(streams) == 0 do
+    lose(data, :goaway, [])
+  end
+
+  defp expired(state, data), do: {:keep_state, data, next_actions(state)}
+
   defp settle(_state, :closed, data, actions), do: lose(data, :closed, actions)
 
   defp settle(:draining, _line, %{streams: streams} = data, actions)
@@ -305,13 +367,19 @@ defmodule Columba.Connection do
   defp settle(_state, :goaway, data, actions), do: drain(data, actions)
 
   defp settle(:validating, :open, %{ping: nil} = data, actions) do
-    flush = flush_actions(:ready)
+    flush = next_actions(:ready)
+
+    {:next_state, :ready, data, Enum.reverse(actions, flush)}
+  end
+
+  defp settle(:idle, :open, data, actions) do
+    flush = next_actions(:ready)
 
     {:next_state, :ready, data, Enum.reverse(actions, flush)}
   end
 
   defp settle(state, :open, data, actions) do
-    flush = flush_actions(state)
+    flush = next_actions(state)
 
     {:keep_state, data, Enum.reverse(actions, flush)}
   end
