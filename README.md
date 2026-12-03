@@ -168,7 +168,7 @@ does next:
 |---|---|---|
 | `:invalid_token` | The service reports the device token as invalid or unregistered. | Drops the token. |
 | `:rejected` | The service refused the notification or the credentials. | Fixes the input. The same input fails the same way. |
-| `:unavailable` | The service did not process the notification. | Sends again later. `retry_after_ms` is the wait the service names. |
+| `:unavailable` | The service did not process the notification. | Sends again later. `retry_after_ms` is the wait from the response's `retry-after` header or from the service's documentation. |
 | `:unconfirmed` | The request went out and no verdict came back. | Decides whether a duplicate is acceptable. The device may still receive it. |
 
 `reason` is the service's error in snake case (`:bad_device_token`,
@@ -256,7 +256,7 @@ A pool with certificate authentication has no credential source. Its
 connections supervisor runs directly under the pool.
 
 The registry keeps the authorization header with its refresh and expiry
-times. A restarted `Columba.Authorization` resumes them, and the connections
+times. A restarted authorization process resumes them, and the connections
 keep sending the same header.
 
 A push reads the authorization header and the connection table from ETS and

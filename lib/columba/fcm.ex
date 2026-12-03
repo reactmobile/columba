@@ -145,8 +145,12 @@ defmodule Columba.FCM do
   Reads an FCM response as a receipt or an error.
 
   `reason` comes from the `FcmError` detail, or from the error's `status`
-  field when the detail is absent. Codes and first retry waits follow
-  Firebase's `ErrorCode` reference.
+  field when the detail is absent. Codes follow Firebase's `ErrorCode`
+  reference.
+
+  The minute after `QUOTA_EXCEEDED` is the reference's minimum initial delay.
+  The second after `UNAVAILABLE` and `INTERNAL` is the first wait of its
+  backoff example.
   """
   @impl Columba.Service
   def response(200, _headers, body) do
