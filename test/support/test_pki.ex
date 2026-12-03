@@ -1,11 +1,12 @@
 defmodule Columba.TestPKI do
   @moduledoc """
-  Certificates for TLS tests: a server chain for `localhost` and a client
-  chain, each under its own root.
+  Certificates for TLS tests: a server chain for `localhost` and
+  `*.columba.test`, and a client chain, each under its own root.
   """
 
   @subject_alt_name {2, 5, 29, 17}
-  @localhost {:Extension, @subject_alt_name, false, [dNSName: ~c"localhost"]}
+  @server_names [dNSName: ~c"localhost", dNSName: ~c"*.columba.test"]
+  @served {:Extension, @subject_alt_name, false, @server_names}
   @key [key: {:namedCurve, :secp256r1}, digest: :sha256]
 
   @type t :: %{server: keyword(), client: keyword()}
@@ -19,7 +20,7 @@ defmodule Columba.TestPKI do
   """
   @spec generate() :: t()
   def generate do
-    server_peer = Keyword.put(@key, :extensions, [@localhost])
+    server_peer = Keyword.put(@key, :extensions, [@served])
 
     %{server_config: server, client_config: client} =
       :public_key.pkix_test_data(%{

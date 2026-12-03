@@ -1128,6 +1128,28 @@ defmodule Columba.ConnectionTest do
       assert ScriptedServer.tls(peer) == %{protocol: "h2", certificate: pki.client[:cert]}
     end
 
+    test "is dialed when a wildcard in its certificate covers the server name", context do
+      %{pki: pki, listener: listener, endpoint: endpoint} = context
+      transport_opts = Keyword.put(pki.client, :server_name_indication, ~c"fcm.columba.test")
+      connection = start_connection(context, endpoint: endpoint, transport_opts: transport_opts)
+      peer = ScriptedServer.accept(listener)
+      call = async_request(connection, "/v1/projects/myproject-b5ae1/messages:send")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "{}")
+
+      assert Task.await(call) == {:ok, 200, [], "{}"}
+    end
+
+    test "stays undialed when no name in its certificate covers the server name", context do
+      %{pki: pki, listener: listener, endpoint: endpoint} = context
+      transport_opts = Keyword.put(pki.client, :server_name_indication, ~c"fcm.elsewhere.test")
+      connection = start_connection(context, endpoint: endpoint, transport_opts: transport_opts)
+
+      assert is_atom(ScriptedServer.failed_handshake(listener))
+      wait_until(fn -> data(connection).failures > 0 end)
+      assert state(connection) in [:backoff, :connecting]
+    end
+
     test "stays undialed when its certificate chains to no trusted root", context do
       %{listener: listener, endpoint: endpoint} = context
       connection = start_connection(context, endpoint: endpoint, transport_opts: [])
