@@ -63,8 +63,20 @@ defmodule Columba.APNSTest do
                   class: :invalid_token,
                   reason: :bad_device_token,
                   status: 400,
-                  detail: "BadDeviceToken"
+                  detail: "BadDeviceToken",
+                  id: "eabeae54-14a8-11e5-b60b-1697f925ec7b"
                 }}
+    end
+
+    test "an error without a decodable body still carries the apns-id" do
+      headers = [{"apns-id", "eabeae54-14a8-11e5-b60b-1697f925ec7b"}]
+
+      assert {:error, %Error{id: "eabeae54-14a8-11e5-b60b-1697f925ec7b"}} =
+               APNS.response(503, headers, "<html>upstream</html>")
+    end
+
+    test "an error response without the apns-id header leaves the id empty" do
+      assert {:error, %Error{id: nil}} = APNS.response(400, [], ~s({"reason":"BadTopic"}))
     end
 
     for {status, wire, reason, class} <- @reasons do

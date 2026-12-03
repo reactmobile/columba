@@ -182,10 +182,12 @@ defmodule Columba.APNS do
     {:ok, %Receipt{id: id}}
   end
 
-  def response(status, _headers, body) do
+  def response(status, headers, body) do
+    id = :proplists.get_value("apns-id", headers, nil)
+
     body
     |> JSON.decode()
-    |> verdict(status)
+    |> verdict(status, id)
   end
 
   defp pool_config(opts) do
@@ -268,7 +270,7 @@ defmodule Columba.APNS do
 
   defp signing_key(_absent), do: :error
 
-  defp verdict({:ok, %{"reason" => wire} = decoded}, status) when is_binary(wire) do
+  defp verdict({:ok, %{"reason" => wire} = decoded}, status, id) when is_binary(wire) do
     fallback = {:unrecognized, status_class(status)}
     {reason, class} = Map.get(@reasons, wire, fallback)
     timestamp = Map.get(decoded, "timestamp")
@@ -280,17 +282,19 @@ defmodule Columba.APNS do
        status: status,
        detail: wire,
        retry_after_ms: retry_after_ms(status),
-       invalidated_at: invalidated_at(timestamp)
+       invalidated_at: invalidated_at(timestamp),
+       id: id
      }}
   end
 
-  defp verdict(_undecoded, status) do
+  defp verdict(_undecoded, status, id) do
     {:error,
      %Error{
        class: status_class(status),
        reason: :unrecognized,
        status: status,
-       retry_after_ms: retry_after_ms(status)
+       retry_after_ms: retry_after_ms(status),
+       id: id
      }}
   end
 

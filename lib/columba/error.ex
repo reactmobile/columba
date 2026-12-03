@@ -28,6 +28,9 @@ defmodule Columba.Error do
   the error.
 
   `invalidated_at` is the time APNs confirmed the token invalid.
+
+  `id` is the `apns-id` header of an APNs error response, the identifier
+  APNs knows the notification by.
   """
 
   @type class :: :invalid_token | :rejected | :unavailable | :unconfirmed
@@ -38,10 +41,11 @@ defmodule Columba.Error do
           status: 100..599 | nil,
           detail: term(),
           retry_after_ms: non_neg_integer() | nil,
-          invalidated_at: DateTime.t() | nil
+          invalidated_at: DateTime.t() | nil,
+          id: String.t() | nil
         }
 
-  defexception [:class, :reason, :status, :detail, :retry_after_ms, :invalidated_at]
+  defexception [:class, :reason, :status, :detail, :retry_after_ms, :invalidated_at, :id]
 
   @impl Exception
   def message(%__MODULE__{status: nil, detail: nil, class: class, reason: reason}) do

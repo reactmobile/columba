@@ -194,7 +194,8 @@ does next:
 | `:unrecognized` | by HTTP status | The service answered with an error outside its documented table. |
 
 `invalidated_at` is the time APNs confirmed a token invalid, from the
-`timestamp` of a 410 response.
+`timestamp` of a 410 response. `id` is the `apns-id` header of an APNs error
+response.
 
 ## Delivery
 
