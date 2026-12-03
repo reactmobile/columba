@@ -272,7 +272,7 @@ talks to one connection process.
 | `[:columba, :connection, :up]` | A new socket's first PING was acknowledged. |
 | `[:columba, :connection, :dial_error]` | A dial failed, or its first PING went unanswered. |
 | `[:columba, :connection, :ping]` | A PING was acknowledged. `:duration` is the round trip. |
-| `[:columba, :connection, :drain]` | A connection stopped taking requests after GOAWAY or for recycling. |
+| `[:columba, :connection, :drain]` | A connection stopped taking requests after GOAWAY or for recycling. `:detail` carries the error code and debug data of a GOAWAY that has an error code. |
 | `[:columba, :connection, :down]` | A socket that was up closed. |
 | `[:columba, :authorization, :refresh]` | The credential source returned an authorization. |
 | `[:columba, :authorization, :error]` | A run of the credential source failed. |

@@ -44,13 +44,18 @@ defmodule Columba.Telemetry do
       Measurement `:duration`, the round trip.
     * `[:columba, :connection, :drain]` - the connection stopped taking
       requests. Measurements `:in_flight` and `:queued`, the requests left to
-      finish and the requests handed back unsent. Metadata `:reason`.
+      finish and the requests handed back unsent. Metadata `:reason` and
+      `:detail`.
     * `[:columba, :connection, :down]` - a socket that was up closed.
       Measurements `:in_flight` and `:queued`, the requests it failed.
       Metadata `:reason`.
 
   The `:reason` of a drain is `:goaway` after the server's GOAWAY and
   `:recycling` after `:max_consecutive_timeouts` unanswered requests.
+
+  The `:detail` of a drain is `{:server_closed_connection, error_code,
+  debug_data}` after a GOAWAY with an error code, and `nil` after every
+  other drain.
 
   The `:reason` of a down event is the drain's reason once a drain finishes,
   `:ping_timeout`, `:drain_timeout`, `:closed`, or the transport's error.
@@ -83,7 +88,7 @@ defmodule Columba.Telemetry do
     * `[Columba] dial failed` - `pool`, `slot`, `host`, `port`, `duration_ms`,
       `failures` and `reason`
     * `[Columba] connection draining` - `pool`, `slot`, `host`, `port`,
-      `reason`, `in_flight` and `queued`
+      `reason`, `in_flight`, `queued` and the drain's `detail` when it has one
     * `[Columba] connection down` - `pool`, `slot`, `host`, `port`, `reason`,
       `in_flight` and `queued`
     * `[Columba] authorization refreshed` - `pool`, `duration_ms` and
@@ -92,8 +97,8 @@ defmodule Columba.Telemetry do
       and `reason`
     * `[Columba] authorization expired` - `pool`
 
-  `pool` and `reason` are inspected text. A formatter prints the keys its
-  `:metadata` setting lists.
+  `pool`, `reason` and `detail` are inspected text. A formatter prints the
+  keys its `:metadata` setting lists.
   """
 
   require Logger
@@ -147,7 +152,10 @@ defmodule Columba.Telemetry do
   end
 
   def log([:columba, :connection, :drain], measurements, metadata, _config) do
-    fields = closing(measurements, metadata)
+    fields =
+      measurements
+      |> closing(metadata)
+      |> detailed(metadata)
 
     Logger.info("[Columba] connection draining", fields)
   end
@@ -186,6 +194,14 @@ defmodule Columba.Telemetry do
 
     connection(metadata, reason: reason, in_flight: in_flight, queued: queued)
   end
+
+  defp detailed(fields, %{detail: detail}) when detail != nil do
+    text = inspect(detail, printable_limit: @reason_limit)
+
+    [{:detail, text} | fields]
+  end
+
+  defp detailed(fields, _undetailed), do: fields
 
   defp connection(%{pool: pool, slot: slot, endpoint: {_scheme, host, port}}, measured) do
     name = inspect(pool)

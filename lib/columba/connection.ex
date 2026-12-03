@@ -447,12 +447,15 @@ defmodule Columba.Connection do
   # error code is such a return, and the streams it spares still need reading.
   defp fail(state, :goaway, data, actions, reason) do
     case HTTP2.set_mode(data.mint, :active) do
-      {:ok, mint} -> settle(state, :goaway, %{data | mint: mint}, actions)
+      {:ok, mint} -> goaway(state, %{data | mint: mint}, actions, reason)
       {:error, _error} -> lose(data, reason, actions)
     end
   end
 
   defp fail(_state, _line, data, actions, reason), do: lose(data, reason, actions)
+
+  defp goaway(:draining, data, actions, _reason), do: settle(:draining, :goaway, data, actions)
+  defp goaway(_state, data, actions, reason), do: drain(data, actions, :goaway, reason)
 
   defp expired(:draining, %{streams: streams} = data) when map_size(streams) == 0 do
     lose(data, data.drain, [])
@@ -460,7 +463,7 @@ defmodule Columba.Connection do
 
   defp expired(state, %{timeouts: timeouts, config: %{max_consecutive_timeouts: limit}} = data)
        when state != :draining and timeouts >= limit do
-    drain(data, [], :recycling)
+    drain(data, [], :recycling, nil)
   end
 
   defp expired(state, data), do: {:keep_state, data, next_actions(state)}
@@ -474,7 +477,7 @@ defmodule Columba.Connection do
 
   defp settle(:draining, _line, data, actions), do: {:keep_state, data, Enum.reverse(actions)}
 
-  defp settle(_state, :goaway, data, actions), do: drain(data, actions, :goaway)
+  defp settle(_state, :goaway, data, actions), do: drain(data, actions, :goaway, nil)
 
   defp settle(:validating, :open, %{ping: nil} = data, actions) do
     flush = next_actions(:ready)
@@ -502,8 +505,8 @@ defmodule Columba.Connection do
     %{data | dialed_at: nil, risen_at: System.monotonic_time(:millisecond)}
   end
 
-  defp drain(data, actions, reason) do
-    emit(data, :drain, counts(data), %{reason: reason})
+  defp drain(data, actions, reason, detail) do
+    emit(data, :drain, counts(data), %{reason: reason, detail: detail})
 
     Enum.each(data.queued, fn {alias, _queued} ->
       reply(alias, {:error, :not_sent, reason})

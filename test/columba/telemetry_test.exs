@@ -16,6 +16,7 @@ defmodule Columba.TelemetryTest do
     :duration_ms,
     :failures,
     :reason,
+    :detail,
     :in_flight,
     :queued,
     :lifetime_s
@@ -57,6 +58,26 @@ defmodule Columba.TelemetryTest do
     assert log =~
              "[info] [Columba] connection draining " <>
                @dialed <> " reason=:goaway in_flight=4 queued=2"
+  end
+
+  test "logs the error code and debug data of a drain that has them" do
+    detail = {:server_closed_connection, :enhance_your_calm, "too_many_pings"}
+    metadata = Map.merge(@connection, %{reason: :goaway, detail: detail})
+    log = logged([:columba, :connection, :drain], %{in_flight: 0, queued: 0}, metadata)
+
+    assert log =~
+             "[info] [Columba] connection draining " <>
+               @dialed <>
+               " reason=:goaway detail=" <> inspect(detail) <> " in_flight=0 queued=0"
+  end
+
+  test "leaves the detail out of a drain without one" do
+    metadata = Map.merge(@connection, %{reason: :recycling, detail: nil})
+    log = logged([:columba, :connection, :drain], %{in_flight: 2, queued: 0}, metadata)
+
+    assert log =~
+             "[info] [Columba] connection draining " <>
+               @dialed <> " reason=:recycling in_flight=2 queued=0"
   end
 
   test "logs a connection going down as a warning" do

@@ -1068,7 +1068,7 @@ defmodule Columba.ConnectionTest do
       :ok = ScriptedServer.goaway(peer, stream, :no_error)
 
       assert_receive {[:columba, :connection, :drain], ^telemetry, %{in_flight: 1, queued: 1},
-                      %{pool: ^registry, slot: 1, reason: :goaway}}
+                      %{pool: ^registry, slot: 1, reason: :goaway, detail: nil}}
 
       :ok = ScriptedServer.respond(peer, stream, 200, [], "")
 
@@ -1077,6 +1077,24 @@ defmodule Columba.ConnectionTest do
 
       assert_receive {[:columba, :connection, :down], ^telemetry, %{in_flight: 0, queued: 0},
                       %{pool: ^registry, slot: 1, reason: :goaway}}
+    end
+
+    test "reports the error code and debug data of a GOAWAY that has them", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(listener)
+      _call = async_request(connection, "/3/device/aa")
+      %{stream: stream} = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.goaway(peer, stream, :enhance_your_calm, "too_many_pings")
+
+      assert_receive {[:columba, :connection, :drain], ^telemetry, %{in_flight: 1, queued: 0},
+                      %{
+                        pool: ^registry,
+                        slot: 1,
+                        reason: :goaway,
+                        detail: {:server_closed_connection, :enhance_your_calm, "too_many_pings"}
+                      }}
     end
 
     test "reports a recycled connection as a drain", context do
