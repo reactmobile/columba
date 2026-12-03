@@ -3,6 +3,7 @@ defmodule Columba.FCM.ServiceAccountTest do
 
   alias Columba.FCM.ServiceAccount
   alias Columba.ScriptedServer
+  alias Columba.TestPKI
   alias Columba.TokenEndpoint
 
   require Record
@@ -217,6 +218,23 @@ defmodule Columba.FCM.ServiceAccountTest do
                {:ok, "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M", 3_600_000}
 
       assert ScriptedServer.next?(peer, :closed, 1_000)
+    end
+
+    test "exchanges over TLS and HTTP/2 with the given socket options", %{account: account} do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      secure = %{account | "token_uri" => "https://localhost:#{listener.port}/token"}
+      fetch = Task.async(fn -> ServiceAccount.fetch(secure, transport_opts: pki.client) end)
+      peer = ScriptedServer.accept(listener)
+      request = ScriptedServer.request(peer)
+
+      assert %{protocol: "h2"} = ScriptedServer.tls(peer)
+      assert {":path", "/token"} in request.headers
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], @granted)
+
+      assert Task.await(fetch) ==
+               {:ok, "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M", 3_600_000}
     end
 
     test "exchanges over HTTP/1 with a cleartext endpoint by default", %{account: account} do

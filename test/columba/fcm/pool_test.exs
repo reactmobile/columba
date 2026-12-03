@@ -5,6 +5,7 @@ defmodule Columba.FCM.PoolTest do
   alias Columba.FCM.Notification
   alias Columba.Receipt
   alias Columba.ScriptedServer
+  alias Columba.TestPKI
   alias Columba.TokenEndpoint
 
   @fcm_name "projects/myproject-b5ae1/messages/0:1500415314455276%31bd1c9631bd1c96"
@@ -83,6 +84,37 @@ defmodule Columba.FCM.PoolTest do
       request = ScriptedServer.request(peer)
 
       assert {":path", "/v1/projects/myproject-b5ae1/messages:send"} in request.headers
+
+      assert {"authorization", "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M"} in request.headers
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], ~s({"name":"#{@fcm_name}"}))
+
+      assert Task.await(push) == {:ok, %Receipt{id: @fcm_name}}
+    end
+
+    test "exchanges with a TLS token endpoint under the pool's socket options", context do
+      %{name: name, account: account} = context
+      pki = TestPKI.generate()
+      token_endpoint = ScriptedServer.listen(0, tls: pki.server)
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      secure = %{account | "token_uri" => "https://localhost:#{token_endpoint.port}/token"}
+
+      start_supervised!(
+        {FCM,
+         name: name,
+         endpoint: {:https, "localhost", listener.port},
+         pool_size: 1,
+         transport_opts: pki.client,
+         authentication: {:service_account, secure}}
+      )
+
+      exchange = ScriptedServer.accept(token_endpoint)
+      grant = ScriptedServer.request(exchange)
+      :ok = ScriptedServer.respond(exchange, grant.stream, 200, [], @granted)
+
+      peer = ScriptedServer.accept(listener)
+      push = Task.async(fn -> Columba.push(name, notification()) end)
+      request = ScriptedServer.request(peer)
 
       assert {"authorization", "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M"} in request.headers
 

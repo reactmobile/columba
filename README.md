@@ -86,6 +86,11 @@ Both services take these.
 
 `:ping_interval` and `:validate_after` take `:infinity`.
 
+Connections verify the server's certificate against the operating system's
+trust store, read with `:public_key.cacerts_get/0`. `cacertfile:` or
+`cacerts:` under `:transport_opts` names another. The FCM token exchange
+dials with the same `:transport_opts`.
+
 ## Sending
 
 ```elixir

@@ -55,7 +55,8 @@ defmodule Columba.FCM do
 
         * `{:service_account, account}` exchanges a signed assertion for an
           access token at the account's token URI. `account` is the service
-          account key file, as JSON text or as the decoded map.
+          account key file, as JSON text or as the decoded map. The exchange
+          dials with the pool's `:transport_opts`.
         * `{:source, fun}` calls `fun` for each token. It returns
           `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`.
       """
@@ -163,12 +164,12 @@ defmodule Columba.FCM do
   defp pool_config(opts) do
     opts = NimbleOptions.validate!(opts, @schema)
     endpoint = Keyword.fetch!(opts, :endpoint)
-    timeout = Keyword.fetch!(opts, :source_timeout)
+    exchange_opts = Keyword.take(opts, [:source_timeout, :transport_opts])
 
     {source, account_project} =
       opts
       |> Keyword.fetch!(:authentication)
-      |> credentials(timeout)
+      |> credentials(exchange_opts)
 
     project =
       opts
@@ -191,32 +192,37 @@ defmodule Columba.FCM do
   end
 
   # The messages leave the option's value out: it holds the private key.
-  defp credentials({:service_account, json}, timeout) when is_binary(json) do
+  defp credentials({:service_account, json}, exchange_opts) when is_binary(json) do
     json
     |> JSON.decode()
-    |> decoded(timeout)
+    |> decoded(exchange_opts)
   end
 
-  defp credentials({:service_account, account}, timeout) when is_map(account) do
-    exchange(account, timeout)
+  defp credentials({:service_account, account}, exchange_opts) when is_map(account) do
+    exchange(account, exchange_opts)
   end
 
-  defp credentials({:source, source}, _timeout) when is_function(source, 0), do: {source, nil}
+  defp credentials({:source, source}, _exchange_opts) when is_function(source, 0) do
+    {source, nil}
+  end
 
-  defp credentials(_other, _timeout) do
+  defp credentials(_other, _exchange_opts) do
     refuse("expected {:service_account, account} or {:source, fun}")
   end
 
-  defp decoded({:ok, %{} = account}, timeout), do: exchange(account, timeout)
+  defp decoded({:ok, %{} = account}, exchange_opts), do: exchange(account, exchange_opts)
 
-  defp decoded(_other, _timeout) do
+  defp decoded(_other, _exchange_opts) do
     refuse("expected the service account text to hold a JSON object")
   end
 
-  defp exchange(account, timeout) do
+  defp exchange(account, exchange_opts) do
     case ServiceAccount.validate(account) do
       :ok ->
-        source = fn -> ServiceAccount.fetch(account, timeout: timeout) end
+        timeout = Keyword.fetch!(exchange_opts, :source_timeout)
+        transport_opts = Keyword.fetch!(exchange_opts, :transport_opts)
+        fetch_opts = [timeout: timeout, transport_opts: transport_opts]
+        source = fn -> ServiceAccount.fetch(account, fetch_opts) end
         project = Map.get(account, "project_id")
 
         {source, project}
