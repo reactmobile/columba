@@ -68,7 +68,8 @@ defmodule Columba.PoolTest do
   test "runs an authorization process when given a credential source", context do
     %{name: name, config: config} = context
     source = fn -> {:ok, "bearer from-source", 60_000} end
-    start_supervised!({Pool, %{config | authorization: source}})
+    authorization = %{source: source, source_timeout: 1_000}
+    start_supervised!({Pool, %{config | authorization: authorization}})
 
     assert %{authorized?: true} = Pool.config(name)
     assert [{_authorization, nil}] = Registry.lookup(name, :authorization)

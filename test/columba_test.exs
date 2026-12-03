@@ -40,12 +40,15 @@ defmodule ColumbaTest do
     })
   end
 
-  defp pool_config(pool, listener, size, authorization \\ nil) do
+  defp authorization(nil), do: nil
+  defp authorization(source), do: %{source: source, source_timeout: 5_000}
+
+  defp pool_config(pool, listener, size, source \\ nil) do
     %{
       name: pool,
       service: Columba.APNS,
       service_config: %{},
-      authorization: authorization,
+      authorization: authorization(source),
       size: size,
       connection: %{
         endpoint: {:http, "localhost", listener.port},

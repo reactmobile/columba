@@ -19,6 +19,7 @@ defmodule Columba.Authorization do
           registry: Registry.registry(),
           tasks: Supervisor.supervisor(),
           source: source(),
+          source_timeout: pos_integer(),
           backoff_min: pos_integer(),
           backoff_max: pos_integer()
         }
@@ -62,8 +63,9 @@ defmodule Columba.Authorization do
   @impl :gen_statem
   def handle_event(:enter, _previous, :fetching, data) do
     fetch = Task.Supervisor.async_nolink(data.config.tasks, data.config.source)
+    overrun = {:state_timeout, data.config.source_timeout, :overrun}
 
-    {:keep_state, %{data | fetch: fetch}}
+    {:keep_state, %{data | fetch: fetch}, [overrun]}
   end
 
   def handle_event(:enter, _previous, :backoff, data) do
@@ -76,6 +78,12 @@ defmodule Columba.Authorization do
   def handle_event(:enter, _previous, :holding, _data), do: :keep_state_and_data
 
   def handle_event(:state_timeout, :refetch, :backoff, data), do: {:next_state, :fetching, data}
+
+  def handle_event(:state_timeout, :overrun, :fetching, data) do
+    _unused = Task.shutdown(data.fetch, :brutal_kill)
+
+    {:next_state, :backoff, %{data | fetch: nil, failures: data.failures + 1}}
+  end
 
   def handle_event(
         :info,

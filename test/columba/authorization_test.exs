@@ -20,7 +20,14 @@ defmodule Columba.AuthorizationTest do
       end
     end
 
-    config = %{registry: registry, tasks: tasks, source: source, backoff_min: 10, backoff_max: 40}
+    config = %{
+      registry: registry,
+      tasks: tasks,
+      source: source,
+      source_timeout: 5_000,
+      backoff_min: 10,
+      backoff_max: 40
+    }
 
     %{registry: registry, config: config}
   end
@@ -143,6 +150,19 @@ defmodule Columba.AuthorizationTest do
     task = next_source()
 
     send(task, :crash)
+    answer({:ok, "bearer second", 60_000})
+
+    wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
+  end
+
+  test "stops a source that outlasts source_timeout and asks again", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, %{config | source_timeout: 50}})
+    stuck = next_source()
+    monitor = Process.monitor(stuck)
+
+    assert_receive {:DOWN, ^monitor, :process, ^stuck, :killed}, 1_000
+
     answer({:ok, "bearer second", 60_000})
 
     wait_until(fn -> published(registry) == {:ok, "bearer second"} end)

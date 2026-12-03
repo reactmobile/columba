@@ -14,10 +14,12 @@ defmodule Columba.Pool do
           name: name(),
           service: module(),
           service_config: map(),
-          authorization: Authorization.source() | nil,
+          authorization: authorization() | nil,
           size: pos_integer(),
           connection: map()
         }
+
+  @type authorization :: %{source: Authorization.source(), source_timeout: pos_integer()}
 
   @type static :: %{service: module(), service_config: map(), authorized?: boolean()}
 
@@ -97,13 +99,13 @@ defmodule Columba.Pool do
   defp dependents(%{authorization: nil}, _tasks, connections), do: [connections]
 
   defp dependents(config, tasks, connections) do
-    wired = %{
-      registry: config.name,
-      tasks: tasks,
-      source: config.authorization,
-      backoff_min: config.connection.backoff_min,
-      backoff_max: config.connection.backoff_max
-    }
+    wired =
+      Map.merge(config.authorization, %{
+        registry: config.name,
+        tasks: tasks,
+        backoff_min: config.connection.backoff_min,
+        backoff_max: config.connection.backoff_max
+      })
 
     authorization = Authorization.child_spec(wired)
 
