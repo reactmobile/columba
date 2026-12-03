@@ -5,6 +5,7 @@ defmodule Columba.APNS.PoolTest do
   alias Columba.APNS.Notification
   alias Columba.Receipt
   alias Columba.ScriptedServer
+  alias Columba.TestPKI
 
   require Record
 
@@ -82,7 +83,68 @@ defmodule Columba.APNS.PoolTest do
     end
   end
 
+  describe "start_link/1 with certificate authentication" do
+    test "presents the certificate and sends no authorization header", %{name: name} do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      certificate = {:certificate, cert: pki.client[:cert], key: pki.client[:key]}
+
+      start_supervised!(
+        {APNS,
+         name: name,
+         endpoint: {:https, "localhost", listener.port},
+         pool_size: 1,
+         authentication: certificate,
+         transport_opts: [cacerts: pki.client[:cacerts]]}
+      )
+
+      peer = ScriptedServer.accept(listener)
+
+      notification =
+        @device_token
+        |> Notification.new("com.example.MyApp")
+        |> Notification.put_aps("alert", "Hello")
+
+      push = Task.async(fn -> Columba.push(name, notification) end)
+      request = ScriptedServer.request(peer)
+
+      refute List.keymember?(request.headers, "authorization", 0)
+      assert {"apns-topic", "com.example.MyApp"} in request.headers
+      assert ScriptedServer.tls(peer) == %{protocol: "h2", certificate: pki.client[:cert]}
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(push) == {:ok, %Receipt{id: "id-1"}}
+    end
+  end
+
   describe "child_spec/1" do
+    test "certificate authentication adds its options to the socket's", %{name: name} do
+      certificate =
+        {:certificate, certfile: "/run/secrets/apns.pem", keyfile: "/run/secrets/apns.key"}
+
+      config = pool_config(name: name, authentication: certificate)
+
+      assert config.authorization == nil
+
+      assert config.connection.transport_opts == [
+               nodelay: true,
+               certfile: "/run/secrets/apns.pem",
+               keyfile: "/run/secrets/apns.key"
+             ]
+    end
+
+    test "refuses certificate authentication that holds no certificate", %{name: name} do
+      key = {:ECPrivateKey, <<48, 119, 2, 1, 1>>}
+
+      error =
+        assert_raise ArgumentError, ~r/:cert, :certfile or :certs_keys/, fn ->
+          APNS.child_spec(name: name, authentication: {:certificate, key: key})
+        end
+
+      refute Exception.message(error) =~ "ECPrivateKey"
+    end
+
     test "is a supervisor identified by the pool name", %{name: name, opts: opts} do
       assert %{id: {Columba.Pool, ^name}, type: :supervisor} = APNS.child_spec(opts)
     end

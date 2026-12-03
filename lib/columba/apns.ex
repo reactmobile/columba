@@ -21,6 +21,8 @@ defmodule Columba.APNS do
 
   @hosts %{production: "api.push.apple.com", development: "api.sandbox.push.apple.com"}
 
+  @certificate_keys [:cert, :certfile, :certs_keys]
+
   @service_options [
     name: [
       type: :atom,
@@ -43,7 +45,7 @@ defmodule Columba.APNS do
     authentication: [
       type: :any,
       required: true,
-      type_doc: "`{:token, keyword}`",
+      type_doc: "`{:token, keyword}` or `{:certificate, keyword}`",
       doc: """
       How the pool authenticates to APNs.
 
@@ -51,6 +53,9 @@ defmodule Columba.APNS do
           provider tokens. `:key` is the text of the `.p8` file, `:key_id`
           the key's identifier and `:team_id` the developer team's
           identifier.
+        * `{:certificate, ssl_options}` presents a TLS client certificate.
+          `ssl_options` holds it the way `:ssl` takes it: `:certfile` and
+          `:keyfile`, `:cert` and `:key`, or `:certs_keys`.
       """
     ]
   ]
@@ -172,22 +177,22 @@ defmodule Columba.APNS do
     host = Map.fetch!(@hosts, environment)
     endpoint = Keyword.get(opts, :endpoint, {:https, host, 443})
 
-    source =
+    {source, transport_opts} =
       opts
       |> Keyword.fetch!(:authentication)
-      |> source()
+      |> credentials()
 
     Options.pool_config(opts, %{
       module: __MODULE__,
       config: %{},
       endpoint: endpoint,
       source: source,
-      transport_opts: []
+      transport_opts: transport_opts
     })
   end
 
-  # The messages leave the option's value out: it holds the signing key.
-  defp source({:token, fields}) when is_list(fields) do
+  # The messages leave the option's value out: it holds a private key.
+  defp credentials({:token, fields}) when is_list(fields) do
     key_id = Keyword.get(fields, :key_id)
     team_id = Keyword.get(fields, :team_id)
 
@@ -197,15 +202,29 @@ defmodule Columba.APNS do
     |> signer(key_id, team_id)
   end
 
-  defp source(_other), do: refuse("expected {:token, keyword}")
+  defp credentials({:certificate, ssl_options}) when is_list(ssl_options) do
+    @certificate_keys
+    |> Enum.any?(&Keyword.has_key?(ssl_options, &1))
+    |> certificate(ssl_options)
+  end
+
+  defp credentials(_other), do: refuse("expected {:token, keyword} or {:certificate, keyword}")
+
+  defp certificate(true, ssl_options), do: {nil, ssl_options}
+
+  defp certificate(false, _ssl_options) do
+    refuse("expected a certificate under :cert, :certfile or :certs_keys")
+  end
 
   defp signer({:ok, key}, key_id, team_id) when is_binary(key_id) and is_binary(team_id) do
-    fn ->
+    source = fn ->
       issued_at = System.os_time(:second)
       token = ProviderToken.sign(key, key_id, team_id, issued_at)
 
       {:ok, "bearer " <> token, @provider_token_lifetime_ms}
     end
+
+    {source, []}
   end
 
   defp signer({:ok, _key}, _key_id, _team_id) do
