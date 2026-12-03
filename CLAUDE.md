@@ -40,9 +40,10 @@ Internal modules are `@moduledoc false`. Their roles:
   `:not_sent` means the server did not process the request, so `push/3` posts
   it again under either delivery mode. `:unconfirmed` means it may have.
   Classify every new failure path by that question.
-- **The connection process stays responsive.** Dials and credential sources
-  run in tasks under the pool's `Task.Supervisor`, socket writes end at
-  `send_timeout`, and deadlines are absolute generic timeouts.
+- **The connection process stays responsive.** Dials, socket closes and
+  credential sources run in tasks under the pool's `Task.Supervisor`, socket
+  writes end at `send_timeout`, and deadlines are absolute generic timeouts.
+  `:ssl.close/1` waits up to five seconds for the peer's close alert.
 - **Every Mint call that writes can fail.** Route `{:error, mint, reason}` to
   `lose/3`. Mint marks its conn closed only for a `:closed` transport error.
 - **Callers bound their own waits.** `Connection.request/4` and
@@ -67,6 +68,9 @@ Internal modules are `@moduledoc false`. Their roles:
   test scripts every server frame and reads the client's with `request/2` and
   `next/3`. `pause/1` makes it a peer that stopped reading. `Columba.TestPKI`
   generates certificates and `Columba.TokenEndpoint` serves the OAuth exchange.
+- `Columba.Relay` sits between a connection and the scripted server.
+  `freeze/1` makes the link pass nothing and stay open: a peer silent at the
+  TCP level. A paused TLS peer still answers a close alert.
 - Order events with `:sys.suspend/1` or `wait_until/1` on observed state
   (`state/1`, `data/1`, `entry/2` in `connection_test.exs`).
 - A connection option lives in six places: the schema and `@connection_keys`

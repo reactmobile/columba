@@ -387,9 +387,17 @@ defmodule Columba.Connection do
   end
 
   defp abort(data, mint, error) do
-    {:ok, _closed} = HTTP2.close(mint)
+    :ok = close(data.config, mint)
 
     undialed(data, error)
+  end
+
+  # `:ssl.close/1` waits up to five seconds for the peer's close alert, and
+  # the GOAWAY before it waits for the socket up to `send_timeout`.
+  defp close(config, mint) do
+    {:ok, _closer} = Task.Supervisor.start_child(config.tasks, fn -> HTTP2.close(mint) end)
+
+    :ok
   end
 
   defp undialed(data, error) do
@@ -538,7 +546,7 @@ defmodule Columba.Connection do
   defp drained(data, actions), do: {:next_state, :draining, data, Enum.reverse(actions)}
 
   defp lose(data, reason, actions) do
-    {:ok, _closed} = HTTP2.close(data.mint)
+    :ok = close(data.config, data.mint)
     cause = {:connection_lost, reason}
     failures = losses(data)
     report_loss(data, reason, failures)

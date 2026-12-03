@@ -240,6 +240,9 @@ Each connection is a state machine over one Mint HTTP/2 socket.
   replace the connection.
 - **Writes.** A write the socket leaves blocked for `:send_timeout` closes
   the connection. The request being written returns `:send_failed`.
+- **Loss.** A lost connection answers its requests and dials again at once.
+  Its socket is closed from a task, which waits for the peer's TLS close
+  alert in the connection's place.
 - **Backoff.** The first dial after a loss follows at once. Each later dial
   waits a random time in the upper half of a ceiling that doubles from
   `:backoff_min` to `:backoff_max`. A completed response resets the count,
@@ -248,7 +251,7 @@ Each connection is a state machine over one Mint HTTP/2 socket.
 ```
 Columba.APNS / Columba.FCM (Supervisor, rest_for_one)
 ├── Registry                     names, connection states, authorization header
-├── Task.Supervisor              dials, credential source runs, push_many tasks
+├── Task.Supervisor              dials, socket closes, credential source runs, push_many tasks
 └── Supervisor (one_for_one)
     ├── Columba.Authorization
     └── Supervisor (one_for_one)

@@ -4,6 +4,7 @@ defmodule Columba.ConnectionTest do
   import Columba.Eventually
 
   alias Columba.Connection
+  alias Columba.Relay
   alias Columba.ScriptedServer
   alias Columba.TestPKI
 
@@ -1165,6 +1166,53 @@ defmodule Columba.ConnectionTest do
                         %{pool: ^registry, slot: 1}},
                        1_000
       end
+    end
+  end
+
+  describe "a TLS peer that falls silent" do
+    setup context do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      relay = start_supervised!({Relay, listener.port})
+      port = Relay.port(relay)
+
+      connection =
+        start_connection(context,
+          endpoint: {:https, "localhost", port},
+          transport_opts: pki.client,
+          validate_after: 50,
+          ping_timeout: 200
+        )
+
+      _peer = ScriptedServer.accept(listener)
+      wait_until(fn -> state(connection) == :idle end)
+      :ok = Relay.freeze(relay)
+
+      %{connection: connection, listener: listener}
+    end
+
+    test "answers the request that waited on its ping as not_sent", context do
+      call = async_request(context.connection, "/3/device/aa")
+
+      assert Task.await(call) == {:error, :not_sent, {:connection_lost, :ping_timeout}}
+    end
+
+    test "dials again when the ping times out", context do
+      %{connection: connection, listener: listener} = context
+      _call = async_request(connection, "/3/device/aa")
+
+      assert is_pid(ScriptedServer.accept(listener, timeout: 1_000))
+    end
+
+    test "shows the connection as backing off or connecting once the ping times out", context do
+      %{connection: connection} = context
+      _call = async_request(connection, "/3/device/aa")
+      wait_until(fn -> match?({_pid, {:validating, 1, _capacity}}, entry(context, 1)) end)
+
+      wait_until(
+        fn -> match?({_pid, {status, 0, _}} when status != :validating, entry(context, 1)) end,
+        200
+      )
     end
   end
 
