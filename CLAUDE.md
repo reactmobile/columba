@@ -31,7 +31,7 @@ Internal modules are `@moduledoc false`. Their roles:
 | `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
 | `Columba.Service` | behaviour (`request/3`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement |
 | `Columba.Options` | tuning schema shared by both services, and the pool config they build |
-| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS` | pure functions |
+| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial` | pure functions |
 
 ## Invariants
 
@@ -90,8 +90,8 @@ Internal modules are `@moduledoc false`. Their roles:
   validated in the service module, with messages that leave the value out.
 - `:public_key.pkix_test_data/1` needs `digest: :sha256`.
 - `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
-  and a key file with its decoded entries. `Connection.cause/1` reports the
-  option's name alone.
+  and a key file with its decoded entries. `Columba.Dial.reason/1` reports
+  the option's name alone. Pass every `connect` error through it.
 - The driver queue absorbs the first write to a stalled socket. A blocked-write
   test posts a large request, then the one that blocks.
 - Mint answers a GOAWAY with `NO_ERROR` as `{:ok, …}` and exposes no accessor

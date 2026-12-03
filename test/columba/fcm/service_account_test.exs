@@ -272,6 +272,17 @@ defmodule Columba.FCM.ServiceAccountTest do
                {:error, {:token_endpoint, :econnrefused}}
     end
 
+    test "names a socket option :ssl refuses and leaves its value out", %{account: account} do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      secure = %{account | "token_uri" => "https://localhost:#{listener.port}/token"}
+      pem = :public_key.pem_encode([{:PrivateKeyInfo, "a private key", :not_encrypted}])
+      transport_opts = Keyword.put(pki.client, :key, pem)
+
+      assert ServiceAccount.fetch(secure, transport_opts: transport_opts) ==
+               {:error, {:token_endpoint, {:options, :key}}}
+    end
+
     test "returns a timeout and closes when no response arrives in time", context do
       %{listener: listener, local: account} = context
 

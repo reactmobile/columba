@@ -4,6 +4,7 @@ defmodule Columba.Connection do
   @behaviour :gen_statem
 
   alias Columba.Backoff
+  alias Columba.Dial
   alias Columba.Service
   alias Mint.HTTP2
   alias Mint.HTTPError
@@ -394,15 +395,8 @@ defmodule Columba.Connection do
     {:next_state, :backoff, %{data | connector: nil, dialed_at: nil, failures: failures}}
   end
 
-  # `:ssl` returns a refused option with its value, and a key file with its
-  # decoded entries.
-  defp cause(%{reason: {:options, refused}}), do: {:options, option(refused)}
-  defp cause(%{reason: reason}), do: reason
+  defp cause(%{reason: reason}), do: Dial.reason(reason)
   defp cause(other), do: other
-
-  defp option({_name, _path, {:error, posix}} = unread) when is_atom(posix), do: unread
-  defp option(refused) when is_atom(elem(refused, 0)), do: elem(refused, 0)
-  defp option(_other), do: :unknown
 
   defp validate(data) do
     opaque = :crypto.strong_rand_bytes(8)

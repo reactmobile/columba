@@ -1,6 +1,7 @@
 defmodule Columba.FCM.ServiceAccount do
   @moduledoc false
 
+  alias Columba.Dial
   alias Columba.JWS
   alias Columba.Service
   alias Mint.HTTP
@@ -155,7 +156,9 @@ defmodule Columba.FCM.ServiceAccount do
   end
 
   defp post({:error, cause}, _target, _headers, _body) do
-    {:error, {:token_endpoint, cause.reason}}
+    reason = Dial.reason(cause.reason)
+
+    {:error, {:token_endpoint, reason}}
   end
 
   defp collect({:ok, conn, ref}, deadline) do
