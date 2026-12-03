@@ -15,11 +15,12 @@ defmodule ColumbaTest do
     |> Notification.put_aps("alert", "Hello")
   end
 
-  defp pool_config(pool, listener, size) do
+  defp pool_config(pool, listener, size, authorization \\ nil) do
     %{
       name: pool,
       service: Columba.APNS,
       service_config: %{},
+      authorization: authorization,
       size: size,
       connection: %{
         endpoint: {:http, "localhost", listener.port},
@@ -155,10 +156,67 @@ defmodule ColumbaTest do
     end
   end
 
+  describe "push/3 through a pool with a credential source" do
+    setup context do
+      listener = ScriptedServer.listen()
+      pool = Module.concat(context.module, "Authorized" <> Atom.to_string(context.test))
+      test = self()
+
+      source = fn ->
+        send(test, {:source, self()})
+
+        receive do
+          {:answer, answer} -> answer
+        end
+      end
+
+      start_supervised!({Pool, pool_config(pool, listener, 1, source)}, id: :authorized)
+      _peer = ScriptedServer.accept(listener)
+      assert_receive {:source, task}, 1_000
+
+      %{authorized: pool, source: task}
+    end
+
+    test "sends the published authorization header", %{authorized: pool, source: source} do
+      send(source, {:answer, {:ok, "bearer eyAia2lkIjogIjhZTDNHM1JSWDciIH0", 60_000}})
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {peer, request} = next_request()
+
+      assert {"authorization", "bearer eyAia2lkIjogIjhZTDNHM1JSWDciIH0"} in request.headers
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(push) == {:ok, %Receipt{id: "id-1"}}
+    end
+
+    test "waits for the first authorization before posting", context do
+      %{authorized: pool, source: source} = context
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 100
+
+      send(source, {:answer, {:ok, "bearer late", 60_000}})
+      {peer, request} = next_request()
+
+      assert {"authorization", "bearer late"} in request.headers
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, %Receipt{}} = Task.await(push)
+    end
+
+    test "returns unavailable when no authorization arrives by the timeout", context do
+      assert {:error, %Error{class: :unavailable, reason: :no_authorization}} =
+               Columba.push(context.authorized, notification(), timeout: 100)
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+  end
+
   describe "push/3 to a pool without connections" do
     setup context do
       pool = Module.concat(context.module, "Bare" <> Atom.to_string(context.test))
-      static = %{service: Columba.APNS, service_config: %{}}
+      static = %{service: Columba.APNS, service_config: %{}, authorized?: false}
       start_supervised!({Registry, keys: :unique, name: pool, meta: [pool: static]})
 
       %{bare: pool}

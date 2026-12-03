@@ -14,6 +14,7 @@ defmodule Columba.PoolTest do
       name: name,
       service: Columba.APNS,
       service_config: %{},
+      authorization: nil,
       size: 3,
       connection: %{
         endpoint: {:http, "localhost", listener.port},
@@ -55,7 +56,23 @@ defmodule Columba.PoolTest do
   test "config/1 returns the pool's service", %{name: name, config: config} do
     start_supervised!({Pool, config})
 
-    assert %{service: Columba.APNS, service_config: %{}} = Pool.config(name)
+    assert Pool.config(name) == %{
+             service: Columba.APNS,
+             service_config: %{},
+             authorized?: false
+           }
+
+    assert Registry.lookup(name, :authorization) == []
+  end
+
+  test "runs an authorization process when given a credential source", context do
+    %{name: name, config: config} = context
+    source = fn -> {:ok, "bearer from-source", 60_000} end
+    start_supervised!({Pool, %{config | authorization: source}})
+
+    assert %{authorized?: true} = Pool.config(name)
+    assert [{_authorization, nil}] = Registry.lookup(name, :authorization)
+    wait_until(fn -> Registry.meta(name, :authorization) == {:ok, "bearer from-source"} end)
   end
 
   test "config/1 raises for a pool that was never started" do

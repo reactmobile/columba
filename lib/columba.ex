@@ -3,6 +3,7 @@ defmodule Columba do
   Push notification delivery to APNs and FCM over HTTP/2.
   """
 
+  alias Columba.Authorization
   alias Columba.Connection
   alias Columba.Error
   alias Columba.Pool
@@ -64,18 +65,28 @@ defmodule Columba do
     })
   end
 
+  defp attempt(%{static: %{authorized?: false}} = push), do: route(push, nil)
+
   defp attempt(push) do
+    case Authorization.fetch(push.pool, push.deadline) do
+      {:ok, authorization} -> route(push, authorization)
+      {:error, :deadline} -> {:error, %Error{class: :unavailable, reason: :no_authorization}}
+      {:error, :down} -> again(push, :unavailable, :no_authorization)
+    end
+  end
+
+  defp route(push, authorization) do
     push.pool
     |> Pool.connections()
     |> Router.pick(push.tried)
-    |> post(push)
+    |> post(push, authorization)
   end
 
-  defp post(nil, push), do: again(push, :unavailable, :no_connection)
+  defp post(nil, push, _authorization), do: again(push, :unavailable, :no_connection)
 
-  defp post(connection, push) do
+  defp post(connection, push, authorization) do
     %{service: service, service_config: service_config} = push.static
-    request = service.request(push.notification, service_config, nil)
+    request = service.request(push.notification, service_config, authorization)
     now = System.monotonic_time(:millisecond)
     send_by = min(now + push.attempt_timeout, push.deadline)
     reply_by = reply_by(push.delivery, send_by, push.deadline)

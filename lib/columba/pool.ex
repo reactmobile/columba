@@ -3,6 +3,7 @@ defmodule Columba.Pool do
 
   use Supervisor
 
+  alias Columba.Authorization
   alias Columba.Connection
 
   @restarts_per_connection 3
@@ -13,11 +14,12 @@ defmodule Columba.Pool do
           name: name(),
           service: module(),
           service_config: map(),
+          authorization: Authorization.source() | nil,
           size: pos_integer(),
           connection: map()
         }
 
-  @type static :: %{service: module(), service_config: map()}
+  @type static :: %{service: module(), service_config: map(), authorized?: boolean()}
 
   @spec child_spec(config()) :: Supervisor.child_spec()
   def child_spec(config) do
@@ -32,8 +34,9 @@ defmodule Columba.Pool do
   def start_link(config), do: Supervisor.start_link(__MODULE__, config)
 
   @doc """
-  Returns what every push to the pool reads: its service module and that
-  service's configuration.
+  Returns what every push to the pool reads: its service module, that
+  service's configuration and whether requests carry an `authorization`
+  header.
 
   Raises `ArgumentError` when no pool runs under `name`.
   """
@@ -58,12 +61,18 @@ defmodule Columba.Pool do
   @spec tasks(name()) :: {:via, Registry, {name(), :tasks}}
   def tasks(name), do: {:via, Registry, {name, :tasks}}
 
-  # The registry holds every name and entry below it, and a connection dials
-  # through the task supervisor. `:rest_for_one` restarts whatever was started
-  # after the child that died.
+  # The registry holds every name and entry below it. The authorization
+  # process and the connections run their blocking calls through the task
+  # supervisor. `:rest_for_one` restarts whatever was started after the child
+  # that died.
   @impl Supervisor
   def init(config) do
-    static = Map.take(config, [:service, :service_config])
+    static = %{
+      service: config.service,
+      service_config: config.service_config,
+      authorized?: config.authorization != nil
+    }
+
     tasks = tasks(config.name)
     specs = connection_specs(config, tasks)
     flags = connection_flags(config)
@@ -74,13 +83,31 @@ defmodule Columba.Pool do
       start: {Supervisor, :start_link, [specs, flags]}
     }
 
+    dependents = dependents(config, tasks, connections)
+
     children = [
       {Registry, keys: :unique, name: config.name, meta: [pool: static]},
-      {Task.Supervisor, name: tasks},
-      connections
+      {Task.Supervisor, name: tasks}
+      | dependents
     ]
 
     Supervisor.init(children, strategy: :rest_for_one)
+  end
+
+  defp dependents(%{authorization: nil}, _tasks, connections), do: [connections]
+
+  defp dependents(config, tasks, connections) do
+    wired = %{
+      registry: config.name,
+      tasks: tasks,
+      source: config.authorization,
+      backoff_min: config.connection.backoff_min,
+      backoff_max: config.connection.backoff_max
+    }
+
+    authorization = Authorization.child_spec(wired)
+
+    [authorization, connections]
   end
 
   defp connection_specs(config, tasks) do
