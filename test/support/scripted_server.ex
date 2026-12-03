@@ -79,11 +79,20 @@ defmodule Columba.ScriptedServer do
           :request | :ping | :pong | :reset | :goaway | :settings_ack | :window_update | :closed
 
   @doc """
-  Listens on an ephemeral loopback port owned by the calling process.
+  Listens on a loopback port owned by the calling process. Port 0 picks an
+  ephemeral port.
   """
-  @spec listen() :: listener()
-  def listen do
-    {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}, backlog: 128])
+  @spec listen(:inet.port_number()) :: listener()
+  def listen(port \\ 0) do
+    {:ok, socket} =
+      :gen_tcp.listen(port, [
+        :binary,
+        active: false,
+        ip: {127, 0, 0, 1},
+        backlog: 128,
+        reuseaddr: true
+      ])
+
     {:ok, port} = :inet.port(socket)
 
     %{socket: socket, port: port}
@@ -99,10 +108,13 @@ defmodule Columba.ScriptedServer do
     * `:auto_pong` - answer client PING frames, default `true`
     * `:replenish` - return connection window credit per DATA frame, default
       `true`
+    * `:timeout` - how long to wait for the client in milliseconds, default
+      `1_000`
   """
   @spec accept(listener(), keyword()) :: peer()
   def accept(%{socket: listen_socket}, opts \\ []) do
-    {:ok, socket} = :gen_tcp.accept(listen_socket, @accept_timeout_ms)
+    timeout = Keyword.get(opts, :timeout, @accept_timeout_ms)
+    {:ok, socket} = :gen_tcp.accept(listen_socket, timeout)
     owner = self()
     spec = Supervisor.child_spec({__MODULE__, {owner, opts}}, id: make_ref())
     peer = ExUnit.Callbacks.start_supervised!(spec)

@@ -10,7 +10,9 @@ defmodule Columba.ConnectionTest do
         endpoint: {:http, "localhost", context.listener.port},
         tasks: context.tasks,
         transport_opts: [],
-        connect_timeout: 1_000
+        connect_timeout: 1_000,
+        backoff_min: 10,
+        backoff_max: 100
       },
       Map.new(overrides)
     )
@@ -229,6 +231,147 @@ defmodule Columba.ConnectionTest do
       :ok = :sys.resume(connection)
 
       refute_receive {_alias, {:error, _class, _reason}}, 100
+    end
+  end
+
+  describe "connecting" do
+    test "retries a refused connection and posts the requests queued meanwhile", context do
+      %{socket: socket, port: port} = context.listener
+      :ok = :gen_tcp.close(socket)
+      connection = start_connection(context, backoff_min: 20, backoff_max: 40)
+      call = async_request(connection, "/3/device/aa")
+      wait_until(fn -> data(connection).failures > 0 end)
+
+      listener = ScriptedServer.listen(port)
+      peer = ScriptedServer.accept(listener, timeout: 2_000)
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+
+    test "waits longer after each consecutive failure", context do
+      _connection = start_connection(context, backoff_min: 100, backoff_max: 400)
+
+      accepted_at =
+        for _attempt <- 1..4 do
+          {:ok, socket} = :gen_tcp.accept(context.listener.socket, 2_000)
+          :ok = :gen_tcp.close(socket)
+
+          System.monotonic_time(:millisecond)
+        end
+
+      [_first, second, third, fourth] = accepted_at
+
+      assert third - second >= 50
+      assert fourth - third >= 100
+    end
+
+    test "dials again when the handshake times out", context do
+      endpoint = {:https, "localhost", context.listener.port}
+
+      _connection =
+        start_connection(context, endpoint: endpoint, connect_timeout: 50, backoff_min: 10)
+
+      assert {:ok, _first} = :gen_tcp.accept(context.listener.socket, 1_000)
+      assert {:ok, _second} = :gen_tcp.accept(context.listener.socket, 1_000)
+    end
+
+    test "dials again when the dialing task dies", context do
+      endpoint = {:https, "localhost", context.listener.port}
+
+      _connection =
+        start_connection(context, endpoint: endpoint, connect_timeout: 5_000, backoff_min: 10)
+
+      {:ok, _first} = :gen_tcp.accept(context.listener.socket, 1_000)
+      [dialing] = Task.Supervisor.children(context.tasks)
+      Process.exit(dialing, :kill)
+
+      assert {:ok, _second} = :gen_tcp.accept(context.listener.socket, 1_000)
+      assert [redialing] = Task.Supervisor.children(context.tasks)
+      assert redialing != dialing
+    end
+  end
+
+  describe "a dropped connection" do
+    test "is replaced by a new one", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      :ok = ScriptedServer.close(peer)
+
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+
+    test "answers unconfirmed for the requests in flight", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/aa")
+      _request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.close(peer)
+
+      assert Task.await(call) == {:error, :unconfirmed, {:connection_lost, :closed}}
+    end
+
+    test "answers not_sent for the requests still queued", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, auto_pong: false)
+      _opaque = ScriptedServer.next(peer, :ping)
+      call = async_request(connection, "/3/device/aa")
+      wait_until(fn -> map_size(data(connection).queued) == 1 end)
+
+      :ok = ScriptedServer.close(peer)
+
+      assert Task.await(call) == {:error, :not_sent, {:connection_lost, :closed}}
+    end
+
+    test "answers not_sent for a request whose send fails", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      warm = async_request(connection, "/3/device/warm")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+      {:ok, 200, [], ""} = Task.await(warm)
+      socket = Mint.HTTP2.get_socket(data(connection).mint)
+
+      :ok = :sys.suspend(connection)
+      call = async_request(connection, "/3/device/aa")
+      :ok = ScriptedServer.close(peer)
+      wait_until(fn -> :erlang.port_info(socket, :connected) == :undefined end)
+      :ok = :sys.resume(connection)
+
+      assert Task.await(call) == {:error, :not_sent, {:send_failed, :closed}}
+
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/bb")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+  end
+
+  defp data(connection) do
+    {_state, data} = :sys.get_state(connection)
+
+    data
+  end
+
+  defp wait_until(condition, attempts \\ 400)
+
+  defp wait_until(_condition, 0), do: flunk("the awaited condition never held")
+
+  defp wait_until(condition, attempts) do
+    if condition.() do
+      :ok
+    else
+      Process.sleep(5)
+      wait_until(condition, attempts - 1)
     end
   end
 end
