@@ -232,6 +232,69 @@ defmodule Columba.AuthorizationTest do
     wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
   end
 
+  describe "telemetry" do
+    setup do
+      events =
+        for name <- [:refresh, :error, :expired], do: [:columba, :authorization, name]
+
+      telemetry = :telemetry_test.attach_event_handlers(self(), events)
+      on_exit(fn -> :telemetry.detach(telemetry) end)
+
+      %{telemetry: telemetry}
+    end
+
+    test "reports a refresh with the source's run time and the lifetime", context do
+      %{registry: registry, config: config, telemetry: telemetry} = context
+      start_supervised!({Authorization, config})
+
+      answer({:ok, "bearer first", 60_000})
+
+      assert_receive {[:columba, :authorization, :refresh], ^telemetry, %{duration: duration},
+                      %{pool: ^registry, lifetime: 60_000}}
+
+      assert duration > 0
+    end
+
+    test "reports each failed run with the failures in a row", context do
+      %{registry: registry, config: config, telemetry: telemetry} = context
+      start_supervised!({Authorization, config})
+
+      answer({:error, :unreachable})
+      answer({:error, {:token_endpoint, 503, ""}})
+
+      assert_receive {[:columba, :authorization, :error], ^telemetry, %{duration: _, failures: 1},
+                      %{pool: ^registry, reason: :unreachable}}
+
+      assert_receive {[:columba, :authorization, :error], ^telemetry, %{duration: _, failures: 2},
+                      %{pool: ^registry, reason: {:token_endpoint, 503, ""}}}
+    end
+
+    test "reports the authorization reaching the end of its lifetime", context do
+      %{registry: registry, config: config, telemetry: telemetry} = context
+      start_supervised!({Authorization, config})
+
+      answer({:ok, "bearer first", 120})
+      _unanswered = next_source()
+
+      assert_receive {[:columba, :authorization, :expired], ^telemetry, %{}, %{pool: ^registry}},
+                     1_000
+
+      assert published(registry) == :error
+    end
+
+    test "stays silent about expiry while a refreshed authorization is held", context do
+      %{registry: registry, config: config, telemetry: telemetry} = context
+      start_supervised!({Authorization, config})
+
+      answer({:ok, "bearer first", 120})
+      answer({:ok, "bearer second", 60_000})
+
+      refute_receive {[:columba, :authorization, :expired], ^telemetry, _measurements,
+                      %{pool: ^registry}},
+                     250
+    end
+  end
+
   defp authorization(registry) do
     [{pid, _value}] = Registry.lookup(registry, :authorization)
 

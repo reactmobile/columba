@@ -7,7 +7,7 @@ defmodule Columba.Authorization do
 
   @reply_grace_ms 1_000
 
-  defstruct [:config, :fetch, :failure, waiters: MapSet.new(), failures: 0]
+  defstruct [:config, :fetch, :fetched_at, :failure, waiters: MapSet.new(), failures: 0]
 
   @typedoc """
   Produces an `authorization` header value and how long the service accepts
@@ -74,7 +74,7 @@ defmodule Columba.Authorization do
     fetch = Task.Supervisor.async_nolink(data.config.tasks, data.config.source)
     overrun = {:state_timeout, data.config.source_timeout, :overrun}
 
-    {:keep_state, %{data | fetch: fetch}, [overrun]}
+    {:keep_state, %{data | fetch: fetch, fetched_at: System.monotonic_time()}, [overrun]}
   end
 
   def handle_event(:enter, _previous, :backoff, data) do
@@ -103,6 +103,7 @@ defmodule Columba.Authorization do
       when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 do
     Process.demonitor(ref, [:flush])
     :ok = Registry.put_meta(data.config.registry, :authorization, authorization)
+    emit(data, :refresh, %{duration: since(data.fetched_at)}, %{lifetime: lifetime})
     Enum.each(data.waiters, &reply(&1, {:ok, authorization}))
     answered = for alias <- data.waiters, do: {{:timeout, {:await, alias}}, :cancel}
     refresh = {{:timeout, :refresh}, div(lifetime * 5, 6), :refresh}
@@ -134,6 +135,7 @@ defmodule Columba.Authorization do
 
   def handle_event({:timeout, :expire}, :expire, _state, data) do
     :ok = Registry.delete_meta(data.config.registry, :authorization)
+    emit(data, :expired, %{}, %{})
 
     :keep_state_and_data
   end
@@ -187,8 +189,20 @@ defmodule Columba.Authorization do
   end
 
   defp failed(data, failure) do
-    {:next_state, :backoff, %{data | fetch: nil, failure: failure, failures: data.failures + 1}}
+    failures = data.failures + 1
+    measurements = %{duration: since(data.fetched_at), failures: failures}
+    emit(data, :error, measurements, %{reason: failure})
+
+    {:next_state, :backoff, %{data | fetch: nil, failure: failure, failures: failures}}
   end
+
+  defp emit(data, event, measurements, detail) do
+    metadata = Map.put(detail, :pool, data.config.registry)
+
+    :telemetry.execute([:columba, :authorization, event], measurements, metadata)
+  end
+
+  defp since(started_at), do: System.monotonic_time() - started_at
 
   # An answer outside the source contract may hold a credential.
   defp failure({:error, reason}), do: reason

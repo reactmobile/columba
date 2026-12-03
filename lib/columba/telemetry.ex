@@ -54,5 +54,22 @@ defmodule Columba.Telemetry do
 
   The `:reason` of a down event is the drain's reason once a drain finishes,
   `:ping_timeout`, `:drain_timeout`, `:closed`, or the transport's error.
+
+  ## Authorization
+
+  A pool with a credential source emits these, each with the pool's name
+  under `:pool`.
+
+    * `[:columba, :authorization, :refresh]` - the source returned an
+      authorization. Measurement `:duration`, the source's run time. Metadata
+      `:lifetime` in milliseconds.
+    * `[:columba, :authorization, :error]` - a run of the source failed.
+      Measurements `:duration` and `:failures`, the failed runs in a row.
+      Metadata `:reason`.
+    * `[:columba, :authorization, :expired]` - the authorization reached the
+      end of its lifetime with no successor. Pushes wait for the next one.
+
+  The `:reason` of an error is the failure `Columba.Error` reports in the
+  `detail` of `:no_authorization`.
   """
 end
