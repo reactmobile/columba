@@ -1,6 +1,6 @@
 defmodule Columba.ScriptedServer do
   @moduledoc """
-  An HTTP/2 server for tests, speaking prior-knowledge cleartext.
+  An HTTP/2 server for tests, speaking prior-knowledge cleartext or TLS.
 
   The test process listens, accepts each connection and scripts every frame
   the server sends. What the client sends arrives in the test process mailbox
@@ -58,10 +58,19 @@ defmodule Columba.ScriptedServer do
 
   @header_table_size 4_096
   @accept_timeout_ms 1_000
+
+  @listen_opts [:binary, active: false, ip: {127, 0, 0, 1}, backlog: 128, reuseaddr: true]
+
+  @tls_opts [
+    alpn_preferred_protocols: ["h2"],
+    verify: :verify_peer,
+    fail_if_no_peer_cert: false
+  ]
   @unopened %{block: <<>>, headers: [], body: <<>>, ended?: false}
 
   defstruct [
     :owner,
+    :transport,
     :socket,
     :settings,
     :auto_pong,
@@ -73,7 +82,11 @@ defmodule Columba.ScriptedServer do
     streams: %{}
   ]
 
-  @type listener :: %{socket: :gen_tcp.socket(), port: :inet.port_number()}
+  @type listener :: %{
+          transport: :gen_tcp | :ssl,
+          socket: :gen_tcp.socket() | :ssl.sslsocket(),
+          port: :inet.port_number()
+        }
   @type peer :: pid()
   @type kind ::
           :request | :ping | :pong | :reset | :goaway | :settings_ack | :window_update | :closed
@@ -81,21 +94,31 @@ defmodule Columba.ScriptedServer do
   @doc """
   Listens on a loopback port owned by the calling process. Port 0 picks an
   ephemeral port.
-  """
-  @spec listen(:inet.port_number()) :: listener()
-  def listen(port \\ 0) do
-    {:ok, socket} =
-      :gen_tcp.listen(port, [
-        :binary,
-        active: false,
-        ip: {127, 0, 0, 1},
-        backlog: 128,
-        reuseaddr: true
-      ])
 
+  ## Options
+
+    * `:tls` - `:ssl` server options. The listener then speaks TLS, offers
+      `h2` and asks the client for a certificate.
+  """
+  @spec listen(:inet.port_number(), keyword()) :: listener()
+  def listen(port \\ 0, opts \\ []) do
+    opts
+    |> Keyword.get(:tls)
+    |> listen_on(port)
+  end
+
+  defp listen_on(nil, port) do
+    {:ok, socket} = :gen_tcp.listen(port, @listen_opts)
     {:ok, port} = :inet.port(socket)
 
-    %{socket: socket, port: port}
+    %{transport: :gen_tcp, socket: socket, port: port}
+  end
+
+  defp listen_on(tls, port) do
+    {:ok, socket} = :ssl.listen(port, @listen_opts ++ @tls_opts ++ tls)
+    {:ok, {_address, port}} = :ssl.sockname(socket)
+
+    %{transport: :ssl, socket: socket, port: port}
   end
 
   @doc """
@@ -112,16 +135,45 @@ defmodule Columba.ScriptedServer do
       `1_000`
   """
   @spec accept(listener(), keyword()) :: peer()
-  def accept(%{socket: listen_socket}, opts \\ []) do
+  def accept(%{transport: transport} = listener, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @accept_timeout_ms)
-    {:ok, socket} = :gen_tcp.accept(listen_socket, timeout)
+    {:ok, socket} = connected(listener, timeout)
     owner = self()
     spec = Supervisor.child_spec({__MODULE__, {owner, opts}}, id: make_ref())
     peer = ExUnit.Callbacks.start_supervised!(spec)
-    :ok = :gen_tcp.controlling_process(socket, peer)
-    :ok = GenServer.call(peer, {:serve, socket})
+    :ok = transport.controlling_process(socket, peer)
+    :ok = GenServer.call(peer, {:serve, transport, socket})
 
     peer
+  end
+
+  @doc """
+  Accepts the next TLS connection and returns the alert its handshake ends
+  in.
+  """
+  @spec failed_handshake(listener(), timeout()) :: atom()
+  def failed_handshake(%{transport: :ssl} = listener, timeout \\ @accept_timeout_ms) do
+    {:error, {:tls_alert, {alert, _text}}} = connected(listener, timeout)
+
+    alert
+  end
+
+  @doc """
+  Returns what the TLS handshake of a served connection settled: the
+  application protocol and the client's certificate in DER, or `nil` for
+  a client without one.
+  """
+  @spec tls(peer()) :: %{protocol: String.t(), certificate: binary() | nil}
+  def tls(peer), do: GenServer.call(peer, :tls)
+
+  defp connected(%{transport: :gen_tcp, socket: listen_socket}, timeout) do
+    :gen_tcp.accept(listen_socket, timeout)
+  end
+
+  defp connected(%{transport: :ssl, socket: listen_socket}, timeout) do
+    with {:ok, pending} <- :ssl.transport_accept(listen_socket, timeout) do
+      :ssl.handshake(pending, timeout)
+    end
   end
 
   @doc """
@@ -247,12 +299,13 @@ defmodule Columba.ScriptedServer do
   end
 
   @impl GenServer
-  def handle_call({:serve, socket}, _from, state) do
+  def handle_call({:serve, transport, socket}, _from, state) do
     announced = settings_frame(state.settings)
-    :ok = :gen_tcp.send(socket, announced)
-    :ok = :inet.setopts(socket, active: :once)
+    :ok = transport.send(socket, announced)
+    state = %{state | transport: transport, socket: socket}
+    :ok = activate(state)
 
-    {:reply, :ok, %{state | socket: socket}}
+    {:reply, :ok, state}
   end
 
   def handle_call(:close, _from, %{socket: nil} = state), do: {:reply, :ok, state}
@@ -261,50 +314,62 @@ defmodule Columba.ScriptedServer do
     {:reply, {:error, :closed}, state}
   end
 
+  def handle_call(:tls, _from, %{transport: :ssl} = state) do
+    {:ok, protocol} = :ssl.negotiated_protocol(state.socket)
+
+    certificate =
+      case :ssl.peercert(state.socket) do
+        {:ok, der} -> der
+        {:error, :no_peercert} -> nil
+      end
+
+    {:reply, %{protocol: protocol, certificate: certificate}, state}
+  end
+
   def handle_call({:respond, stream, status, headers, body}, _from, state) do
     {block, state} = header_block(state, status, headers)
     frames = response_frames(stream, block, body)
 
-    {:reply, :gen_tcp.send(state.socket, frames), state}
+    {:reply, state.transport.send(state.socket, frames), state}
   end
 
   def handle_call({:respond_headers, stream, status, headers}, _from, state) do
     {block, state} = header_block(state, status, headers)
     frame = encode(@headers, @end_headers, stream, block)
 
-    {:reply, :gen_tcp.send(state.socket, frame), state}
+    {:reply, state.transport.send(state.socket, frame), state}
   end
 
   def handle_call({:goaway, last_stream, error_code, debug}, _from, state) do
     code = error_number(error_code)
     frame = encode(@goaway, 0, 0, <<0::1, last_stream::31, code::32, debug::binary>>)
 
-    {:reply, :gen_tcp.send(state.socket, frame), state}
+    {:reply, state.transport.send(state.socket, frame), state}
   end
 
   def handle_call({:reset, stream, error_code}, _from, state) do
     code = error_number(error_code)
     frame = encode(@rst_stream, 0, stream, <<code::32>>)
 
-    {:reply, :gen_tcp.send(state.socket, frame), state}
+    {:reply, state.transport.send(state.socket, frame), state}
   end
 
   def handle_call({:ping, opaque}, _from, state) do
-    {:reply, :gen_tcp.send(state.socket, encode(@ping, 0, 0, opaque)), state}
+    {:reply, state.transport.send(state.socket, encode(@ping, 0, 0, opaque)), state}
   end
 
   def handle_call({:pong, opaque}, _from, state) do
-    {:reply, :gen_tcp.send(state.socket, encode(@ping, @ack, 0, opaque)), state}
+    {:reply, state.transport.send(state.socket, encode(@ping, @ack, 0, opaque)), state}
   end
 
   def handle_call({:settings, settings}, _from, state) do
-    {:reply, :gen_tcp.send(state.socket, settings_frame(settings)), state}
+    {:reply, state.transport.send(state.socket, settings_frame(settings)), state}
   end
 
   def handle_call({:window_update, stream, increment}, _from, state) do
     frame = encode(@window_update, 0, stream, <<0::1, increment::31>>)
 
-    {:reply, :gen_tcp.send(state.socket, frame), state}
+    {:reply, state.transport.send(state.socket, frame), state}
   end
 
   def handle_call({:auto_pong, enabled?}, _from, state) do
@@ -312,25 +377,26 @@ defmodule Columba.ScriptedServer do
   end
 
   def handle_call(:close, _from, state) do
-    :ok = :gen_tcp.close(state.socket)
+    :ok = state.transport.close(state.socket)
 
     {:reply, :ok, %{state | socket: nil}}
   end
 
   @impl GenServer
-  def handle_info({:tcp, socket, bytes}, %{socket: socket} = state) do
+  def handle_info({tag, socket, bytes}, %{socket: socket} = state) when tag in [:tcp, :ssl] do
     state = consume(%{state | buffer: state.buffer <> bytes})
-    _ = :inet.setopts(socket, active: :once)
+    _ = activate(state)
 
     {:noreply, state}
   end
 
   def handle_info({closed, socket}, %{socket: socket} = state)
-      when closed in [:tcp_closed, :tcp_error] do
+      when closed in [:tcp_closed, :ssl_closed] do
     {:noreply, notify(%{state | socket: nil}, :closed, nil)}
   end
 
-  def handle_info({:tcp_error, socket, _reason}, %{socket: socket} = state) do
+  def handle_info({failed, socket, _reason}, %{socket: socket} = state)
+      when failed in [:tcp_error, :ssl_error] do
     {:noreply, notify(%{state | socket: nil}, :closed, nil)}
   end
 
@@ -466,11 +532,14 @@ defmodule Columba.ScriptedServer do
 
   defp error_name(number), do: Enum.at(@error_codes, number, :unknown)
 
-  defp transmit(%{socket: socket} = state, frames) do
-    _ = :gen_tcp.send(socket, frames)
+  defp transmit(state, frames) do
+    _ = state.transport.send(state.socket, frames)
 
     state
   end
+
+  defp activate(%{transport: :gen_tcp, socket: socket}), do: :inet.setopts(socket, active: :once)
+  defp activate(%{transport: :ssl, socket: socket}), do: :ssl.setopts(socket, active: :once)
 
   defp notify(state, kind, detail) do
     send(state.owner, {__MODULE__, self(), kind, detail})

@@ -2,6 +2,7 @@ defmodule Columba.ScriptedServerTest do
   use ExUnit.Case, async: true
 
   alias Columba.ScriptedServer
+  alias Columba.TestPKI
   alias Mint.HTTP2
   alias Mint.HTTPError
   alias Mint.TransportError
@@ -266,5 +267,56 @@ defmodule Columba.ScriptedServerTest do
 
     assert {:ok, _conn, _second} = HTTP2.request(conn, "POST", "/3/device/bb", [], body)
     assert %{body: ^body} = ScriptedServer.request(peer)
+  end
+
+  describe "over TLS" do
+    setup do
+      pki = TestPKI.generate()
+
+      %{pki: pki, secure: ScriptedServer.listen(0, tls: pki.server)}
+    end
+
+    defp dial_tls(listener, transport_opts) do
+      owner = self()
+      opts = [protocols: [:http2], mode: :passive, transport_opts: transport_opts]
+
+      Task.async(fn ->
+        with {:ok, conn} <- Mint.HTTP.connect(:https, "localhost", listener.port, opts) do
+          Mint.HTTP.controlling_process(conn, owner)
+        end
+      end)
+    end
+
+    test "exchanges a request and a response and reports the handshake", context do
+      %{pki: pki, secure: listener} = context
+      dial = dial_tls(listener, pki.client)
+      peer = ScriptedServer.accept(listener)
+      {:ok, conn} = Task.await(dial)
+
+      {:ok, conn, ref} = HTTP2.request(conn, "POST", "/3/device/00fc13adff785122", [], "{}")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+      {_conn, received} = recv_until(conn, &settled?(&1, ref))
+
+      assert {:status, ref, 200} in received
+      assert ScriptedServer.tls(peer) == %{protocol: "h2", certificate: pki.client[:cert]}
+    end
+
+    test "reports a client that presents no certificate", %{pki: pki, secure: listener} do
+      dial = dial_tls(listener, cacerts: pki.client[:cacerts])
+      peer = ScriptedServer.accept(listener)
+      {:ok, _conn} = Task.await(dial)
+
+      assert ScriptedServer.tls(peer) == %{protocol: "h2", certificate: nil}
+    end
+
+    test "failed_handshake/2 returns the alert of a client that distrusts the server", context do
+      dial = dial_tls(context.secure, [])
+
+      assert ScriptedServer.failed_handshake(context.secure) == :unknown_ca
+
+      assert {:error, %TransportError{reason: {:tls_alert, {:unknown_ca, _text}}}} =
+               Task.await(dial)
+    end
   end
 end

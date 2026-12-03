@@ -5,6 +5,7 @@ defmodule Columba.ConnectionTest do
 
   alias Columba.Connection
   alias Columba.ScriptedServer
+  alias Columba.TestPKI
 
   defp config(context, overrides) do
     Map.merge(
@@ -983,6 +984,46 @@ defmodule Columba.ConnectionTest do
                         %{pool: ^registry, slot: 1}},
                        1_000
       end
+    end
+  end
+
+  describe "a TLS endpoint" do
+    setup do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+
+      %{pki: pki, listener: listener, endpoint: {:https, "localhost", listener.port}}
+    end
+
+    test "is dialed with h2 and the configured client certificate", context do
+      %{pki: pki, listener: listener, endpoint: endpoint} = context
+      connection = start_connection(context, endpoint: endpoint, transport_opts: pki.client)
+      peer = ScriptedServer.accept(listener)
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(call) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+      assert ScriptedServer.tls(peer) == %{protocol: "h2", certificate: pki.client[:cert]}
+    end
+
+    test "stays undialed when its certificate chains to no trusted root", context do
+      %{listener: listener, endpoint: endpoint} = context
+      connection = start_connection(context, endpoint: endpoint, transport_opts: [])
+
+      assert ScriptedServer.failed_handshake(listener) == :unknown_ca
+      wait_until(fn -> data(connection).failures > 0 end)
+      assert state(connection) in [:backoff, :connecting]
+    end
+
+    test "stays undialed when its certificate names another host", context do
+      %{pki: pki, listener: listener} = context
+      endpoint = {:https, "127.0.0.1", listener.port}
+      connection = start_connection(context, endpoint: endpoint, transport_opts: pki.client)
+
+      assert is_atom(ScriptedServer.failed_handshake(listener))
+      wait_until(fn -> data(connection).failures > 0 end)
+      assert state(connection) in [:backoff, :connecting]
     end
   end
 end
