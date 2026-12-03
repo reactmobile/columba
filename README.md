@@ -218,7 +218,7 @@ Within the budget, `push/3` repeats what is safe to repeat:
 Each connection is a state machine over one Mint HTTP/2 socket.
 
 - **Dial.** The TCP and TLS handshakes run in a task. The connection keeps
-  answering deadlines while it dials.
+  answering deadlines while it dials. Its SETTINGS turn server push off.
 - **Validate.** A new socket serves requests once the server acknowledges a
   PING. A connection silent for `:validate_after` pings again before its next
   request.

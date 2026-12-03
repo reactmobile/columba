@@ -132,6 +132,13 @@ defmodule Columba.ConnectionTest do
   end
 
   describe "a new connection" do
+    test "announces that it takes no pushed streams", context do
+      _connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+
+      assert {:enable_push, 0} in ScriptedServer.next(peer, :settings)
+    end
+
     test "keeps requests queued until the server acknowledges its first ping", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener, auto_pong: false)

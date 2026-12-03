@@ -366,7 +366,8 @@ defmodule Columba.Connection do
         send_timeout_close: true
       )
 
-    opts = [mode: :passive, transport_opts: transport_opts]
+    client_settings = [enable_push: false]
+    opts = [mode: :passive, transport_opts: transport_opts, client_settings: client_settings]
 
     Task.Supervisor.async_nolink(config.tasks, fn ->
       connect(scheme, host, port, opts, owner)
