@@ -87,7 +87,7 @@ defmodule Columba.JWSTest do
       pem = :public_key.pem_encode([entry])
 
       assert pem =~ "BEGIN PRIVATE KEY"
-      assert JWS.key(pem) == key
+      assert JWS.key(pem) == {:ok, key}
     end
 
     test "reads a SEC 1 EC key" do
@@ -96,7 +96,7 @@ defmodule Columba.JWSTest do
       pem = :public_key.pem_encode([entry])
 
       assert pem =~ "BEGIN EC PRIVATE KEY"
-      assert JWS.key(pem) == key
+      assert JWS.key(pem) == {:ok, key}
     end
 
     test "reads a PKCS #8 RSA key, the form of a service account private_key" do
@@ -105,7 +105,62 @@ defmodule Columba.JWSTest do
       pem = :public_key.pem_encode([entry])
 
       assert pem =~ "BEGIN PRIVATE KEY"
-      assert JWS.key(pem) == key
+      assert JWS.key(pem) == {:ok, key}
+    end
+
+    test "returns an error for text without a PEM entry" do
+      assert JWS.key("not a key") == :error
+    end
+
+    test "returns an error for a PEM entry whose content is malformed" do
+      pem = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+
+      assert JWS.key(pem) == :error
+    end
+
+    test "returns an error for an encrypted key" do
+      key = :public_key.generate_key({:rsa, 2048, 65_537})
+      salt = :crypto.strong_rand_bytes(8)
+      cipher = {{~c"DES-EDE3-CBC", salt}, ~c"secret"}
+      entry = :public_key.pem_entry_encode(:RSAPrivateKey, key, cipher)
+      pem = :public_key.pem_encode([entry])
+
+      assert pem =~ "ENCRYPTED"
+      assert JWS.key(pem) == :error
+    end
+
+    test "returns an error for a public key" do
+      ec_private_key(parameters: parameters, publicKey: point) =
+        :public_key.generate_key({:namedCurve, :secp256r1})
+
+      entry = :public_key.pem_entry_encode(:SubjectPublicKeyInfo, {{:ECPoint, point}, parameters})
+      pem = :public_key.pem_encode([entry])
+
+      assert JWS.key(pem) == :error
+    end
+
+    test "returns an error for text with more than one PEM entry" do
+      key = :public_key.generate_key({:namedCurve, :secp256r1})
+      entry = :public_key.pem_entry_encode(:PrivateKeyInfo, key)
+      pem = :public_key.pem_encode([entry, entry])
+
+      assert JWS.key(pem) == :error
+    end
+  end
+
+  describe "signs?/2" do
+    test "ES256 takes a P-256 key" do
+      assert JWS.signs?(:public_key.generate_key({:namedCurve, :secp256r1}), "ES256")
+    end
+
+    test "ES256 refuses a key on another curve and an RSA key" do
+      refute JWS.signs?(:public_key.generate_key({:namedCurve, :secp384r1}), "ES256")
+      refute JWS.signs?(:public_key.generate_key({:rsa, 2048, 65_537}), "ES256")
+    end
+
+    test "RS256 takes an RSA key and refuses an EC key" do
+      assert JWS.signs?(:public_key.generate_key({:rsa, 2048, 65_537}), "RS256")
+      refute JWS.signs?(:public_key.generate_key({:namedCurve, :secp256r1}), "RS256")
     end
   end
 end

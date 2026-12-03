@@ -1,18 +1,34 @@
 defmodule Columba.JWS do
   @moduledoc false
 
+  require Record
+
+  @hrl "public_key/include/public_key.hrl"
+  @p256 {1, 2, 840, 10_045, 3, 1, 7}
+
+  Record.defrecordp(:ec_private_key, :ECPrivateKey, Record.extract(:ECPrivateKey, from_lib: @hrl))
+
   @type key :: :public_key.private_key()
 
   @doc """
-  Decodes the PEM text of a private key: PKCS #8 or SEC 1 for EC keys, PKCS #8
-  or PKCS #1 for RSA keys.
+  Decodes PEM text that holds one unencrypted private key: PKCS #8 or SEC 1
+  for EC keys, PKCS #8 or PKCS #1 for RSA keys.
   """
-  @spec key(String.t()) :: key()
+  @spec key(String.t()) :: {:ok, key()} | :error
   def key(pem) when is_binary(pem) do
-    [entry] = :public_key.pem_decode(pem)
-
-    :public_key.pem_entry_decode(entry)
+    pem
+    |> :public_key.pem_decode()
+    |> decode()
   end
+
+  @doc """
+  Reports whether `key` signs under `algorithm`: `"ES256"` takes a P-256 key
+  and `"RS256"` an RSA key.
+  """
+  @spec signs?(key(), String.t()) :: boolean()
+  def signs?(ec_private_key(parameters: {:namedCurve, @p256}), "ES256"), do: true
+  def signs?(key, "RS256") when Record.is_record(key, :RSAPrivateKey), do: true
+  def signs?(_key, _algorithm), do: false
 
   @doc """
   Signs `claims` into a JWS compact serialization.
@@ -33,6 +49,24 @@ defmodule Columba.JWS do
 
     signing_input <> "." <> signature
   end
+
+  # `:public_key.pem_entry_decode/1` raises on DER it fails to parse.
+  defp decode([{_type, _der, :not_encrypted} = entry]) do
+    entry
+    |> :public_key.pem_entry_decode()
+    |> private()
+  rescue
+    _malformed -> :error
+  end
+
+  defp decode(_entries), do: :error
+
+  defp private(key)
+       when Record.is_record(key, :ECPrivateKey) or Record.is_record(key, :RSAPrivateKey) do
+    {:ok, key}
+  end
+
+  defp private(_other), do: :error
 
   defp segment(fields) do
     fields

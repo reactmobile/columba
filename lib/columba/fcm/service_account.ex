@@ -64,7 +64,7 @@ defmodule Columba.FCM.ServiceAccount do
         %{"client_email" => email, "private_key" => pem, "token_uri" => token_uri} = account,
         issued_at
       ) do
-    key = JWS.key(pem)
+    {:ok, key} = JWS.key(pem)
 
     claims = %{
       "iss" => email,
