@@ -47,7 +47,7 @@ defmodule Columba.Authorization do
   @spec fetch(Registry.registry(), integer()) ::
           {:ok, String.t()} | {:error, {:deadline, failure :: term()} | :down}
   def fetch(registry, deadline) do
-    case Registry.meta(registry, :authorization) do
+    case current(registry) do
       {:ok, authorization} ->
         {:ok, authorization}
 
@@ -58,6 +58,17 @@ defmodule Columba.Authorization do
     end
   end
 
+  @doc """
+  Returns the published `authorization` header value, read from the registry.
+  """
+  @spec current(Registry.registry()) :: {:ok, String.t()} | :error
+  def current(registry) do
+    with {:ok, {authorization, _refresh_at, _expire_at}} <-
+           Registry.meta(registry, :authorization) do
+      {:ok, authorization}
+    end
+  end
+
   @impl :gen_statem
   def callback_mode, do: [:handle_event_function, :state_enter]
 
@@ -65,10 +76,11 @@ defmodule Columba.Authorization do
   def init(config) do
     Process.set_label({__MODULE__, config.registry})
     {:ok, _owner} = Registry.register(config.registry, :authorization, nil)
-    # The registry keeps its meta when this process restarts.
-    :ok = Registry.delete_meta(config.registry, :authorization)
+    data = %__MODULE__{config: config}
 
-    {:ok, :fetching, %__MODULE__{config: config}}
+    config.registry
+    |> Registry.meta(:authorization)
+    |> resume(data)
   end
 
   @impl :gen_statem
@@ -104,15 +116,18 @@ defmodule Columba.Authorization do
       )
       when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 do
     Process.demonitor(ref, [:flush])
-    :ok = Registry.put_meta(data.config.registry, :authorization, authorization)
+    now = System.monotonic_time(:millisecond)
+    refresh_at = now + div(lifetime * 5, 6)
+    expire_at = now + lifetime
+    published = {authorization, refresh_at, expire_at}
+    :ok = Registry.put_meta(data.config.registry, :authorization, published)
     emit(data, :refresh, %{duration: since(data.fetched_at)}, %{lifetime: lifetime})
     Enum.each(data.waiters, &reply(&1, {:ok, authorization}))
     answered = for alias <- data.waiters, do: {{:timeout, {:await, alias}}, :cancel}
-    refresh = {{:timeout, :refresh}, div(lifetime * 5, 6), :refresh}
-    expiry = {{:timeout, :expire}, lifetime, :expire}
+    timers = timers(refresh_at, expire_at)
     data = %{data | fetch: nil, failure: nil, waiters: MapSet.new(), failures: 0}
 
-    {:next_state, :current, data, [refresh, expiry | answered]}
+    {:next_state, :current, data, timers ++ answered}
   end
 
   def handle_event(:info, {ref, answer}, :fetching, %{fetch: %Task{ref: ref}} = data) do
@@ -143,7 +158,7 @@ defmodule Columba.Authorization do
   end
 
   def handle_event(:cast, {:await, alias, deadline}, _state, data) do
-    case Registry.meta(data.config.registry, :authorization) do
+    case current(data.config.registry) do
       {:ok, authorization} ->
         reply(alias, {:ok, authorization})
 
@@ -163,6 +178,23 @@ defmodule Columba.Authorization do
   end
 
   def handle_event(:info, _stale, _state, _data), do: :keep_state_and_data
+
+  # The registry keeps the published authorization and its times while this
+  # process restarts.
+  defp resume({:ok, {_authorization, refresh_at, expire_at}}, data) do
+    timers = timers(refresh_at, expire_at)
+
+    {:ok, :current, data, timers}
+  end
+
+  defp resume(:error, data), do: {:ok, :fetching, data}
+
+  defp timers(refresh_at, expire_at) do
+    [
+      {{:timeout, :refresh}, refresh_at, :refresh, [abs: true]},
+      {{:timeout, :expire}, expire_at, :expire, [abs: true]}
+    ]
+  end
 
   defp await([], _deadline), do: {:error, :down}
 

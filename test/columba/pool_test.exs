@@ -3,6 +3,7 @@ defmodule Columba.PoolTest do
 
   import Columba.Eventually
 
+  alias Columba.Authorization
   alias Columba.Pool
   alias Columba.ScriptedServer
 
@@ -74,7 +75,7 @@ defmodule Columba.PoolTest do
 
     assert %{authorized?: true} = Pool.config(name)
     assert [{_authorization, nil}] = Registry.lookup(name, :authorization)
-    wait_until(fn -> Registry.meta(name, :authorization) == {:ok, "bearer from-source"} end)
+    wait_until(fn -> Authorization.current(name) == {:ok, "bearer from-source"} end)
   end
 
   test "replaces a crashed authorization process and leaves the connections", context do

@@ -47,7 +47,11 @@ defmodule Columba.AuthorizationTest do
     System.monotonic_time(:millisecond)
   end
 
-  defp published(registry), do: Registry.meta(registry, :authorization)
+  defp published(registry), do: Authorization.current(registry)
+
+  defp replaced?(registry, crashed) do
+    match?([{pid, _value}] when pid != crashed, Registry.lookup(registry, :authorization))
+  end
 
   test "publishes the source's authorization for lock-free reads", context do
     %{registry: registry, config: config} = context
@@ -59,17 +63,53 @@ defmodule Columba.AuthorizationTest do
     assert Authorization.fetch(registry, from_now(0)) == {:ok, "bearer first"}
   end
 
-  test "a restarted process withdraws the authorization its predecessor published", context do
-    %{registry: registry, config: config} = context
-    start_supervised!({Authorization, config})
-    answer({:ok, "bearer first", 60_000})
-    wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
-    crashed = authorization(registry)
+  describe "a restarted process" do
+    test "keeps the authorization its predecessor published", context do
+      %{registry: registry, config: config} = context
+      start_supervised!({Authorization, config})
+      answer({:ok, "bearer first", 60_000})
+      wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+      crashed = authorization(registry)
 
-    Process.exit(crashed, :kill)
-    _restarted = next_source()
+      Process.exit(crashed, :kill)
+      wait_until(fn -> replaced?(registry, crashed) end)
 
-    assert published(registry) == :error
+      assert Authorization.fetch(registry, from_now(0)) == {:ok, "bearer first"}
+      refute_receive {:source, _task}, 100
+    end
+
+    test "asks the source again at its predecessor's refresh time", context do
+      %{registry: registry, config: config} = context
+      start_supervised!({Authorization, config})
+      first_at = answer({:ok, "bearer first", 600})
+      wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+      crashed = authorization(registry)
+
+      Process.exit(crashed, :kill)
+      second_at = answer({:ok, "bearer second", 60_000})
+
+      assert second_at - first_at >= 495
+      wait_until(fn -> published(registry) == {:ok, "bearer second"} end)
+    end
+
+    test "clears its predecessor's authorization when the lifetime ends", context do
+      %{registry: registry, config: config} = context
+      start_supervised!({Authorization, config})
+      first_at = answer({:ok, "bearer first", 600})
+      wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+      crashed = authorization(registry)
+
+      Process.exit(crashed, :kill)
+      wait_until(fn -> replaced?(registry, crashed) end)
+
+      assert published(registry) == {:ok, "bearer first"}
+
+      answer({:error, :unreachable})
+      _unanswered = next_source()
+      wait_until(fn -> published(registry) == :error end)
+
+      assert System.monotonic_time(:millisecond) - first_at >= 595
+    end
   end
 
   test "fetch/2 waits for the first authorization", %{registry: registry, config: config} do

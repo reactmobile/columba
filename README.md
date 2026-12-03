@@ -255,6 +255,10 @@ Columba.APNS / Columba.FCM (Supervisor, rest_for_one)
 A pool with certificate authentication has no credential source. Its
 connections supervisor runs directly under the pool.
 
+The registry keeps the authorization header with its refresh and expiry
+times. A restarted `Columba.Authorization` resumes them, and the connections
+keep sending the same header.
+
 A push reads the authorization header and the connection table from ETS and
 talks to one connection process.
 
