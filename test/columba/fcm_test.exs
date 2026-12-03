@@ -240,6 +240,37 @@ defmodule Columba.FCMTest do
               }} = FCM.response(401, [], body)
     end
 
+    test "reads the endpoint's refusal of an access token Google never issued" do
+      headers = [
+        {"www-authenticate",
+         ~s(Bearer realm="https://accounts.google.com/", error="invalid_token")},
+        {"vary", "X-Origin"},
+        {"vary", "Referer"},
+        {"vary", "Origin,Accept-Encoding"},
+        {"content-type", "application/json; charset=UTF-8"},
+        {"date", "Thu, 03 Dec 2026 23:22:39 GMT"},
+        {"server", "scaffolding on HTTPServer2"},
+        {"x-xss-protection", "0"},
+        {"x-frame-options", "SAMEORIGIN"},
+        {"x-content-type-options", "nosniff"},
+        {"alt-svc", ~s(h3=":443"; ma=2592000,h3-29=":443"; ma=2592000)},
+        {"accept-ranges", "none"}
+      ]
+
+      body =
+        "{\n  \"error\": {\n    \"code\": 401,\n    \"message\": \"Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.\",\n    \"status\": \"UNAUTHENTICATED\"\n  }\n}\n"
+
+      assert FCM.response(401, headers, body) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :unrecognized,
+                  status: 401,
+                  detail:
+                    "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+                }}
+    end
+
     test "a body without the error object leaves the detail empty" do
       assert {:error,
               %Error{class: :unavailable, reason: :unrecognized, status: 502, detail: nil}} =

@@ -68,6 +68,36 @@ defmodule Columba.APNSTest do
                 }}
     end
 
+    test "reads the sandbox's refusal of a provider token signed with an unregistered key" do
+      headers = [{"apns-id", "7F1DAADF-E772-A555-23D0-4AD6AB1190E2"}]
+      body = ~s({"reason":"InvalidProviderToken"})
+
+      assert APNS.response(403, headers, body) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :invalid_provider_token,
+                  status: 403,
+                  detail: "InvalidProviderToken",
+                  id: "7F1DAADF-E772-A555-23D0-4AD6AB1190E2"
+                }}
+    end
+
+    test "reads the sandbox's refusal of a request without a provider token" do
+      headers = [{"apns-id", "6F7C0781-A9E7-F8B0-8B8C-4B90F1B10121"}]
+      body = ~s({"reason":"MissingProviderToken"})
+
+      assert APNS.response(403, headers, body) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :missing_provider_token,
+                  status: 403,
+                  detail: "MissingProviderToken",
+                  id: "6F7C0781-A9E7-F8B0-8B8C-4B90F1B10121"
+                }}
+    end
+
     test "an error without a decodable body still carries the apns-id" do
       headers = [{"apns-id", "eabeae54-14a8-11e5-b60b-1697f925ec7b"}]
 
