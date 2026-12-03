@@ -863,4 +863,126 @@ defmodule Columba.ConnectionTest do
 
     data
   end
+
+  describe "telemetry" do
+    setup do
+      events =
+        for name <- [:up, :down, :drain, :dial_error, :ping], do: [:columba, :connection, name]
+
+      telemetry = :telemetry_test.attach_event_handlers(self(), events)
+      on_exit(fn -> :telemetry.detach(telemetry) end)
+
+      %{telemetry: telemetry}
+    end
+
+    test "reports the first ping and the connection as up", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      endpoint = {:http, "localhost", listener.port}
+      _connection = start_connection(context)
+      _peer = ScriptedServer.accept(listener)
+
+      assert_receive {[:columba, :connection, :ping], ^telemetry, %{duration: round_trip},
+                      %{pool: ^registry, slot: 1, endpoint: ^endpoint}}
+
+      assert_receive {[:columba, :connection, :up], ^telemetry, %{duration: dial},
+                      %{pool: ^registry, slot: 1, endpoint: ^endpoint}}
+
+      assert round_trip > 0
+      assert dial >= round_trip
+    end
+
+    test "reports a lost connection with its open and queued requests", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(listener)
+      call = async_request(connection, "/3/device/aa")
+      _request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.close(peer)
+
+      assert Task.await(call) == {:error, :unconfirmed, {:connection_lost, :closed}}
+
+      assert_receive {[:columba, :connection, :down], ^telemetry, %{in_flight: 1, queued: 0},
+                      %{pool: ^registry, slot: 1, reason: :closed}}
+    end
+
+    test "reports a refused dial with the failures in a row", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      :ok = :gen_tcp.close(listener.socket)
+      _connection = start_connection(context)
+
+      assert_receive {[:columba, :connection, :dial_error], ^telemetry,
+                      %{duration: _, failures: 1},
+                      %{pool: ^registry, slot: 1, reason: :econnrefused}}
+
+      assert_receive {[:columba, :connection, :dial_error], ^telemetry,
+                      %{duration: _, failures: 2},
+                      %{pool: ^registry, slot: 1, reason: :econnrefused}}
+
+      refute_received {[:columba, :connection, :down], ^telemetry, _measurements,
+                       %{pool: ^registry}}
+    end
+
+    test "reports a first ping left unanswered as a dial error", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      _connection = start_connection(context, ping_timeout: 50)
+      _peer = ScriptedServer.accept(listener, auto_pong: false)
+
+      assert_receive {[:columba, :connection, :dial_error], ^telemetry,
+                      %{duration: _, failures: 1},
+                      %{pool: ^registry, slot: 1, reason: :ping_timeout}}
+
+      refute_received {[:columba, :connection, :up], ^telemetry, _measurements,
+                       %{pool: ^registry}}
+    end
+
+    test "reports a drain after GOAWAY and the connection going down", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(listener, settings: [max_concurrent_streams: 1])
+      first = async_request(connection, "/3/device/aa")
+      %{stream: stream} = ScriptedServer.request(peer)
+      queued = async_request(connection, "/3/device/bb")
+      wait_until(fn -> entry(context, 1) == {connection, {:ready, 2, 1}} end)
+      :ok = ScriptedServer.goaway(peer, stream, :no_error)
+
+      assert_receive {[:columba, :connection, :drain], ^telemetry, %{in_flight: 1, queued: 1},
+                      %{pool: ^registry, slot: 1, reason: :goaway}}
+
+      :ok = ScriptedServer.respond(peer, stream, 200, [], "")
+
+      assert {:ok, 200, _headers, _body} = Task.await(first)
+      assert {:error, :not_sent, :goaway} = Task.await(queued)
+
+      assert_receive {[:columba, :connection, :down], ^telemetry, %{in_flight: 0, queued: 0},
+                      %{pool: ^registry, slot: 1, reason: :goaway}}
+    end
+
+    test "reports a recycled connection as a drain", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      connection = start_connection(context, max_consecutive_timeouts: 1)
+      peer = ScriptedServer.accept(listener)
+      call = async_request(connection, "/3/device/aa", reply_by: 50)
+      _unanswered = ScriptedServer.request(peer)
+
+      assert Task.await(call) == {:error, :unconfirmed, :deadline}
+
+      assert_receive {[:columba, :connection, :drain], ^telemetry, %{in_flight: 0, queued: 0},
+                      %{pool: ^registry, slot: 1, reason: :recycling}}
+
+      assert_receive {[:columba, :connection, :down], ^telemetry, _measurements,
+                      %{pool: ^registry, slot: 1, reason: :recycling}}
+    end
+
+    test "reports every keepalive ping", context do
+      %{registry: registry, telemetry: telemetry, listener: listener} = context
+      _connection = start_connection(context, ping_interval: 60)
+      _peer = ScriptedServer.accept(listener)
+
+      for _ping <- 1..3 do
+        assert_receive {[:columba, :connection, :ping], ^telemetry, %{duration: _},
+                        %{pool: ^registry, slot: 1}},
+                       1_000
+      end
+    end
+  end
 end

@@ -27,5 +27,32 @@ defmodule Columba.Telemetry do
   `:attempts` counts the rounds the push took, the first one included. A round
   ends with a verdict, with a request no connection sent, or with no
   connection or authorization to use.
+
+  ## Connection
+
+  Every event carries the metadata `:pool`, `:slot` and `:endpoint`: the
+  pool's name, the connection's number within the pool and the
+  `{scheme, host, port}` it dials.
+
+    * `[:columba, :connection, :up]` - the server acknowledged the first PING
+      of a new socket. Measurement `:duration`, counted from the start of the
+      dial.
+    * `[:columba, :connection, :dial_error]` - a dial failed, or its first PING
+      went unanswered. Measurements `:duration` and `:failures`, the failed
+      dials and lost connections in a row. Metadata `:reason`.
+    * `[:columba, :connection, :ping]` - the server acknowledged a PING.
+      Measurement `:duration`, the round trip.
+    * `[:columba, :connection, :drain]` - the connection stopped taking
+      requests. Measurements `:in_flight` and `:queued`, the requests left to
+      finish and the requests handed back unsent. Metadata `:reason`.
+    * `[:columba, :connection, :down]` - a socket that was up closed.
+      Measurements `:in_flight` and `:queued`, the requests it failed.
+      Metadata `:reason`.
+
+  The `:reason` of a drain is `:goaway` after the server's GOAWAY and
+  `:recycling` after `:max_consecutive_timeouts` unanswered requests.
+
+  The `:reason` of a down event is the drain's reason once a drain finishes,
+  `:ping_timeout`, `:drain_timeout`, `:closed`, or the transport's error.
   """
 end

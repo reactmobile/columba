@@ -17,6 +17,8 @@ defmodule Columba.Connection do
     :connector,
     :ping,
     :drain,
+    :dialed_at,
+    :pinged_at,
     queue: :queue.new(),
     queued: %{},
     streams: %{},
@@ -130,7 +132,9 @@ defmodule Columba.Connection do
   end
 
   defp transition(:enter, _previous, :connecting, data) do
-    {:keep_state, %{data | connector: dial(data.config)}}
+    connector = dial(data.config)
+
+    {:keep_state, %{data | connector: connector, dialed_at: System.monotonic_time()}}
   end
 
   defp transition(:enter, _previous, :backoff, data) do
@@ -189,31 +193,33 @@ defmodule Columba.Connection do
 
     with {:ok, mint} <- HTTP2.set_mode(mint, :active),
          {:ok, mint, ping} <- HTTP2.ping(mint, opaque) do
-      {:next_state, :validating, %{data | mint: mint, connector: nil, ping: ping}}
+      pinged = %{data | mint: mint, connector: nil, ping: ping}
+
+      {:next_state, :validating, %{pinged | pinged_at: System.monotonic_time()}}
     else
-      {:error, _reason} -> abort(data, mint)
-      {:error, _mint, _reason} -> abort(data, mint)
+      {:error, error} -> abort(data, mint, error)
+      {:error, _mint, error} -> abort(data, mint, error)
     end
   end
 
   defp transition(
          :info,
-         {ref, {:error, _reason}},
+         {ref, {:error, error}},
          :connecting,
          %{connector: %Task{ref: ref}} = data
        ) do
     Process.demonitor(ref, [:flush])
 
-    {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
+    undialed(data, error)
   end
 
   defp transition(
          :info,
-         {:DOWN, ref, :process, _pid, _reason},
+         {:DOWN, ref, :process, _pid, reason},
          :connecting,
          %{connector: %Task{ref: ref}} = data
        ) do
-    {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
+    undialed(data, {:exit, reason})
   end
 
   defp transition(
@@ -358,20 +364,47 @@ defmodule Columba.Connection do
     end
   end
 
-  defp abort(data, mint) do
+  defp abort(data, mint, error) do
     {:ok, _closed} = HTTP2.close(mint)
 
-    {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
+    undialed(data, error)
   end
+
+  defp undialed(data, error) do
+    failures = data.failures + 1
+    measurements = %{duration: since(data.dialed_at), failures: failures}
+    emit(data, :dial_error, measurements, %{reason: cause(error)})
+
+    {:next_state, :backoff, %{data | connector: nil, dialed_at: nil, failures: failures}}
+  end
+
+  defp cause(%{reason: reason}), do: reason
+  defp cause(other), do: other
 
   defp validate(data) do
     opaque = :crypto.strong_rand_bytes(8)
 
     case HTTP2.ping(data.mint, opaque) do
-      {:ok, mint, ping} -> {:next_state, :validating, %{data | mint: mint, ping: ping}}
-      {:error, mint, %{reason: reason}} -> lose(%{data | mint: mint}, reason, [])
+      {:ok, mint, ping} ->
+        pinged = %{data | mint: mint, ping: ping, pinged_at: System.monotonic_time()}
+
+        {:next_state, :validating, pinged}
+
+      {:error, mint, %{reason: reason}} ->
+        lose(%{data | mint: mint}, reason, [])
     end
   end
+
+  defp emit(data, event, measurements, detail) do
+    %{registry: pool, slot: slot, endpoint: endpoint} = data.config
+    metadata = Map.merge(%{pool: pool, slot: slot, endpoint: endpoint}, detail)
+
+    :telemetry.execute([:columba, :connection, event], measurements, metadata)
+  end
+
+  defp since(started_at), do: System.monotonic_time() - started_at
+
+  defp counts(data), do: %{in_flight: map_size(data.streams), queued: map_size(data.queued)}
 
   defp silence_timers(config) do
     [
@@ -431,7 +464,7 @@ defmodule Columba.Connection do
   defp settle(:validating, :open, %{ping: nil} = data, actions) do
     flush = next_actions(:ready)
 
-    {:next_state, :ready, data, Enum.reverse(actions, flush)}
+    {:next_state, :ready, risen(data), Enum.reverse(actions, flush)}
   end
 
   defp settle(:idle, :open, data, actions) do
@@ -446,7 +479,17 @@ defmodule Columba.Connection do
     {:keep_state, data, Enum.reverse(actions, flush)}
   end
 
+  defp risen(%{dialed_at: nil} = data), do: data
+
+  defp risen(data) do
+    emit(data, :up, %{duration: since(data.dialed_at)}, %{})
+
+    %{data | dialed_at: nil}
+  end
+
   defp drain(data, actions, reason) do
+    emit(data, :drain, counts(data), %{reason: reason})
+
     Enum.each(data.queued, fn {alias, _queued} ->
       reply(alias, {:error, :not_sent, reason})
     end)
@@ -467,6 +510,8 @@ defmodule Columba.Connection do
   defp lose(data, reason, actions) do
     {:ok, _closed} = HTTP2.close(data.mint)
     cause = {:connection_lost, reason}
+    failures = data.failures + 1
+    report_loss(data, reason, failures)
 
     Enum.each(data.streams, fn {_ref, stream} ->
       reply(stream.alias, {:error, :unconfirmed, cause})
@@ -486,16 +531,28 @@ defmodule Columba.Connection do
       | mint: nil,
         ping: nil,
         drain: nil,
+        dialed_at: nil,
+        pinged_at: nil,
         queue: :queue.new(),
         queued: %{},
         streams: %{},
-        failures: data.failures + 1,
+        failures: failures,
         timeouts: 0
     }
 
     cancelled = reply_timers ++ send_timers
 
     {:next_state, :backoff, data, Enum.reverse(actions, cancelled)}
+  end
+
+  defp report_loss(%{dialed_at: nil} = data, reason, _failures) do
+    emit(data, :down, counts(data), %{reason: reason})
+  end
+
+  defp report_loss(data, reason, failures) do
+    measurements = %{duration: since(data.dialed_at), failures: failures}
+
+    emit(data, :dial_error, measurements, %{reason: reason})
   end
 
   defp flush(data, actions) do
@@ -601,7 +658,11 @@ defmodule Columba.Connection do
     end
   end
 
-  defp response({:pong, ref}, {%{ping: ref} = data, actions}), do: {%{data | ping: nil}, actions}
+  defp response({:pong, ref}, {%{ping: ref} = data, actions}) do
+    emit(data, :ping, %{duration: since(data.pinged_at)}, %{})
+
+    {%{data | ping: nil, pinged_at: nil}, actions}
+  end
 
   defp response(_other, accumulated), do: accumulated
 
