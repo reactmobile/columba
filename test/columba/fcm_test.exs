@@ -172,6 +172,25 @@ defmodule Columba.FCMTest do
                FCM.response(503, [{"retry-after", "7"}], body)
     end
 
+    test "UNAVAILABLE honours a Retry-After header given as an HTTP-date" do
+      date =
+        DateTime.utc_now()
+        |> DateTime.add(120)
+        |> Calendar.strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+      assert {:error, %Error{retry_after_ms: wait}} =
+               FCM.response(503, [{"retry-after", date}], fcm_error(503, "UNAVAILABLE"))
+
+      assert wait in 118_000..120_000
+    end
+
+    test "a Retry-After date that has passed leaves the documented first wait" do
+      headers = [{"retry-after", "Sun, 06 Nov 1994 08:49:37 GMT"}]
+
+      assert {:error, %Error{retry_after_ms: 1_000}} =
+               FCM.response(503, headers, fcm_error(503, "UNAVAILABLE"))
+    end
+
     test "UNAVAILABLE and INTERNAL without Retry-After ask for the documented one second first wait" do
       assert {:error, %Error{retry_after_ms: 1_000}} =
                FCM.response(503, [], fcm_error(503, "UNAVAILABLE"))

@@ -23,7 +23,7 @@ defmodule Columba.Error do
   With `:no_authorization`, `detail` is what the pool's credential source
   last failed with, or `nil` when the source is still running.
 
-  `retry_after_ms` is the wait before another attempt: the response's
+  `retry_after_ms` is the wait before another attempt: an FCM response's
   `retry-after` header, or the wait the service's documentation gives for
   the error.
 

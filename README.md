@@ -171,7 +171,7 @@ does next:
 |---|---|---|
 | `:invalid_token` | The service reports the device token as invalid or unregistered. | Drops the token. |
 | `:rejected` | The service refused the notification or the credentials. | Fixes the input. The same input fails the same way. |
-| `:unavailable` | The service did not process the notification. | Sends again later. `retry_after_ms` is the wait from the response's `retry-after` header or from the service's documentation. |
+| `:unavailable` | The service did not process the notification. | Sends again later. `retry_after_ms` is the wait from an FCM response's `retry-after` header, in seconds or as an HTTP-date, or from the service's documentation. |
 | `:unconfirmed` | The request went out and no verdict came back. | Decides whether a duplicate is acceptable. The device may still receive it. |
 
 `reason` is the service's error in snake case (`:bad_device_token`,

@@ -18,7 +18,8 @@ defmodule Columba.FCM do
 
   An `:unavailable` verdict carries a `retry_after_ms`: a minute after
   `QUOTA_EXCEEDED` or a 429 status, and one second after every other. A
-  `retry-after` response header in seconds takes their place.
+  `retry-after` response header takes their place, as seconds or as an
+  HTTP-date still ahead.
   """
 
   @behaviour Columba.Service
@@ -29,6 +30,7 @@ defmodule Columba.FCM do
   alias Columba.Options
   alias Columba.Pool
   alias Columba.Receipt
+  alias Columba.RetryAfter
 
   @service_options [
     name: [
@@ -312,12 +314,14 @@ defmodule Columba.FCM do
   defp retry_after_ms(_class, _reason, _status, _headers), do: nil
 
   defp header_ms(headers, default_ms) do
+    now = System.os_time(:second)
+
     "retry-after"
     |> :proplists.get_value(headers, "")
-    |> Integer.parse()
-    |> seconds_to_ms(default_ms)
+    |> RetryAfter.wait_ms(now)
+    |> named_or(default_ms)
   end
 
-  defp seconds_to_ms({seconds, ""}, _default_ms) when seconds >= 0, do: :timer.seconds(seconds)
-  defp seconds_to_ms(_unparsed, default_ms), do: default_ms
+  defp named_or({:ok, wait_ms}, _default_ms), do: wait_ms
+  defp named_or(:error, default_ms), do: default_ms
 end
