@@ -367,6 +367,39 @@ defmodule Columba.ConnectionTest do
 
       assert {:ok, 200, [], ""} = Task.await(call)
     end
+
+    test "answers not_sent for queued requests when a cancellation finds the socket closed",
+         context do
+      connection = start_connection(context)
+      settings = [max_concurrent_streams: 1]
+      peer = ScriptedServer.accept(context.listener, settings: settings, replenish: false)
+      wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1}} end)
+      in_flight = async_request(connection, "/3/device/aa", reply_by: 100)
+      _request = ScriptedServer.request(peer)
+      queued = async_request(connection, "/3/device/bb")
+      wait_until(fn -> map_size(data(connection).queued) == 1 end)
+      socket = Mint.HTTP2.get_socket(data(connection).mint)
+
+      :ok = :sys.suspend(connection)
+
+      wait_until(fn ->
+        Process.info(connection, :message_queue_len) == {:message_queue_len, 1}
+      end)
+
+      :ok = ScriptedServer.close(peer)
+      wait_until(fn -> :erlang.port_info(socket, :connected) == :undefined end)
+      :ok = :sys.resume(connection)
+
+      assert Task.await(in_flight) == {:error, :unconfirmed, :deadline}
+      assert Task.await(queued) == {:error, :not_sent, {:connection_lost, :closed}}
+
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/cc")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
   end
 
   describe "a peer that stops reading" do

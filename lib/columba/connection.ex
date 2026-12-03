@@ -90,7 +90,8 @@ defmodule Columba.Connection do
   A ping unanswered for `ping_timeout` counts as a lost connection.
 
   A write the socket leaves blocked for `send_timeout` counts as a lost
-  connection, and the request being written is answered `:not_sent`.
+  connection, and the request being written is answered `:not_sent`. A
+  cancellation the socket fails to write counts as a lost connection too.
 
   `max_consecutive_timeouts` requests reaching `reply_by` with no completed
   response between them recycle the connection: it finishes its other
@@ -270,10 +271,8 @@ defmodule Columba.Connection do
 
       {stream, streams} ->
         reply(stream.alias, {:error, :unconfirmed, :deadline})
-        mint = cancel(data.mint, ref)
-        data = %{data | mint: mint, streams: streams, timeouts: data.timeouts + 1}
 
-        expired(state, data)
+        cancel(state, %{data | streams: streams, timeouts: data.timeouts + 1}, ref)
     end
   end
 
@@ -624,10 +623,10 @@ defmodule Columba.Connection do
     end
   end
 
-  defp cancel(mint, ref) do
-    case HTTP2.cancel_request(mint, ref) do
-      {:ok, mint} -> mint
-      {:error, mint, _reason} -> mint
+  defp cancel(state, data, ref) do
+    case HTTP2.cancel_request(data.mint, ref) do
+      {:ok, mint} -> expired(state, %{data | mint: mint})
+      {:error, mint, %{reason: reason}} -> lose(%{data | mint: mint}, reason, [])
     end
   end
 
