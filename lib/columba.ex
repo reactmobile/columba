@@ -117,10 +117,24 @@ defmodule Columba do
   end
 
   defp deliver(notification, plan) do
-    plan
-    |> Map.put(:notification, notification)
-    |> attempt()
+    metadata = %{pool: plan.pool, service: plan.static.service}
+    push = Map.put(plan, :notification, notification)
+
+    :telemetry.span([:columba, :push], metadata, fn ->
+      {result, attempts} = attempt(push)
+      summary = summary(result, attempts)
+
+      {result, Map.merge(metadata, summary)}
+    end)
   end
+
+  defp summary({:ok, _receipt}, attempts), do: %{outcome: :ok, error: nil, attempts: attempts}
+
+  defp summary({:error, error}, attempts) do
+    %{outcome: error.class, error: error, attempts: attempts}
+  end
+
+  defp finish(result, push), do: {result, push.attempt}
 
   defp outcome({:ok, result}), do: result
 
@@ -133,13 +147,15 @@ defmodule Columba do
   defp attempt(push) do
     case Authorization.fetch(push.pool, push.deadline) do
       {:ok, authorization} -> route(push, authorization)
-      {:error, {:deadline, failure}} -> {:error, unauthorized(failure)}
+      {:error, {:deadline, failure}} -> unauthorized(failure, push)
       {:error, :down} -> again(push, %Error{class: :unavailable, reason: :no_authorization}, 0)
     end
   end
 
-  defp unauthorized(failure) do
-    %Error{class: :unavailable, reason: :no_authorization, detail: failure}
+  defp unauthorized(failure, push) do
+    error = %Error{class: :unavailable, reason: :no_authorization, detail: failure}
+
+    finish({:error, error}, push)
   end
 
   defp route(push, authorization) do
@@ -188,7 +204,11 @@ defmodule Columba do
     again(push, error, 0)
   end
 
-  defp conclude({:error, class, cause}, _push), do: {:error, local_error(class, cause)}
+  defp conclude({:error, class, cause}, push) do
+    error = local_error(class, cause)
+
+    finish({:error, error}, push)
+  end
 
   defp settle({:error, %Error{class: :unavailable, retry_after_ms: named} = error}, push)
        when is_integer(named) do
@@ -197,7 +217,7 @@ defmodule Columba do
     again(%{push | waited: wait}, error, wait)
   end
 
-  defp settle(verdict, _push), do: verdict
+  defp settle(verdict, push), do: finish(verdict, push)
 
   defp again(push, error, wait) do
     floor = pause_ms(push.attempt)
@@ -214,7 +234,7 @@ defmodule Columba do
     attempt(%{push | attempt: push.attempt + 1})
   end
 
-  defp resume(_push, error, _pause, _remaining), do: {:error, error}
+  defp resume(push, error, _pause, _remaining), do: finish({:error, error}, push)
 
   defp pause_ms(1), do: 0
 

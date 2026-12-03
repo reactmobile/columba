@@ -276,6 +276,86 @@ defmodule ColumbaTest do
     end
   end
 
+  describe "telemetry" do
+    setup do
+      events = [[:columba, :push, :start], [:columba, :push, :stop]]
+      telemetry = :telemetry_test.attach_event_handlers(self(), events)
+      on_exit(fn -> :telemetry.detach(telemetry) end)
+
+      %{telemetry: telemetry}
+    end
+
+    test "push/3 emits a start and a stop event around a delivery", context do
+      %{pool: pool, telemetry: telemetry} = context
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {peer, request} = next_request()
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert {:ok, %Receipt{id: "id-1"}} = Task.await(push)
+
+      assert_receive {[:columba, :push, :start], ^telemetry, %{system_time: _, monotonic_time: _},
+                      %{pool: ^pool, service: Columba.APNS}}
+
+      assert_receive {[:columba, :push, :stop], ^telemetry, %{duration: duration},
+                      %{
+                        pool: ^pool,
+                        service: Columba.APNS,
+                        outcome: :ok,
+                        error: nil,
+                        attempts: 1
+                      }}
+
+      assert duration > 0
+    end
+
+    @tag size: 2
+    test "the stop event counts the attempts and carries the error", context do
+      %{pool: pool, telemetry: telemetry} = context
+      push = Task.async(fn -> Columba.push(pool, notification()) end)
+      {refusing, refused} = next_request()
+      :ok = ScriptedServer.reset(refusing, refused.stream, :refused_stream)
+      {serving, request} = next_request()
+      body = ~s({"reason":"Unregistered","timestamp":1500000000000})
+      :ok = ScriptedServer.respond(serving, request.stream, 410, [], body)
+
+      assert {:error, %Error{class: :invalid_token} = error} = Task.await(push)
+
+      assert_receive {[:columba, :push, :stop], ^telemetry, %{duration: _},
+                      %{pool: ^pool, outcome: :invalid_token, error: ^error, attempts: 2}}
+    end
+
+    @tag accept: [auto_pong: false]
+    test "the stop event of a push that nothing sent names its class", context do
+      %{pool: pool, telemetry: telemetry} = context
+
+      assert {:error, %Error{class: :unavailable} = error} =
+               Columba.push(pool, notification(), timeout: 150)
+
+      assert_receive {[:columba, :push, :stop], ^telemetry, %{duration: _},
+                      %{pool: ^pool, outcome: :unavailable, error: ^error, attempts: attempts}}
+
+      assert attempts >= 1
+    end
+
+    test "push_many/3 emits one stop event for each notification", context do
+      %{pool: pool, telemetry: telemetry} = context
+      notifications = for suffix <- ["aaa1", "aaa2"], do: addressed(suffix)
+      push = Task.async(fn -> Columba.push_many(pool, notifications) end)
+
+      for _request <- 1..2 do
+        {peer, request} = next_request()
+        :ok = answer_by_path(peer, request)
+      end
+
+      assert [{:ok, _first}, {:ok, _second}] = Task.await(push)
+
+      for _notification <- 1..2 do
+        assert_receive {[:columba, :push, :stop], ^telemetry, %{duration: _},
+                        %{pool: ^pool, outcome: :ok, attempts: 1}}
+      end
+    end
+  end
+
   describe "push/3 through a pool with a credential source" do
     setup context do
       listener = ScriptedServer.listen()
