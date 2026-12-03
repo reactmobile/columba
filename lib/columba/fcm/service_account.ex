@@ -3,13 +3,56 @@ defmodule Columba.FCM.ServiceAccount do
 
   alias Columba.JWS
   alias Columba.Service
+  alias Mint.HTTP
 
   @scope "https://www.googleapis.com/auth/firebase.messaging"
   @grant_type "urn:ietf:params:oauth:grant-type:jwt-bearer"
   @assertion_lifetime_s 3600
+  @default_timeout_ms 10_000
 
   @typedoc "The decoded JSON of a service account key file."
   @type t :: %{required(String.t()) => String.t()}
+
+  @type refusal :: {:token_endpoint, 100..599, binary()}
+  @type failure :: {:token_endpoint, cause :: term()}
+
+  @doc """
+  Exchanges a fresh assertion for an access token at the account's token URI.
+
+  The exchange runs on its own connection, which is closed on return.
+
+  ## Options
+
+    * `:timeout` - the budget for the whole exchange in milliseconds,
+      default `10_000`
+    * `:protocols` - the protocols offered to the token endpoint, default
+      `[:http1, :http2]`
+    * `:transport_opts` - options for the socket
+  """
+  @spec fetch(t(), keyword()) ::
+          {:ok, authorization :: String.t(), expires_in_ms :: pos_integer()}
+          | {:error, refusal() | failure()}
+  def fetch(account, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
+    protocols = Keyword.get(opts, :protocols, [:http1, :http2])
+    deadline = System.monotonic_time(:millisecond) + timeout
+    issued_at = System.os_time(:second)
+    {uri, headers, body} = token_request(account, issued_at)
+    scheme = scheme(uri.scheme)
+    target = target(uri)
+
+    transport_opts =
+      opts
+      |> Keyword.get(:transport_opts, [])
+      |> Keyword.put(:timeout, timeout)
+
+    connect_opts = [mode: :passive, protocols: protocols, transport_opts: transport_opts]
+
+    scheme
+    |> HTTP.connect(uri.host, uri.port, connect_opts)
+    |> post(target, headers, body)
+    |> collect(deadline)
+  end
 
   @doc """
   Signs the JWT a service account presents to its token endpoint.
@@ -63,6 +106,72 @@ defmodule Columba.FCM.ServiceAccount do
   end
 
   def token_response(status, body), do: {:error, {:token_endpoint, status, body}}
+
+  defp scheme("https"), do: :https
+  defp scheme("http"), do: :http
+
+  defp target(uri) do
+    path = uri.path || "/"
+
+    URI.to_string(%URI{path: path, query: uri.query})
+  end
+
+  defp post({:ok, conn}, target, headers, body) do
+    case HTTP.request(conn, "POST", target, headers, body) do
+      {:ok, conn, ref} -> {:ok, conn, ref}
+      {:error, conn, cause} -> abandon(conn, cause)
+    end
+  end
+
+  defp post({:error, cause}, _target, _headers, _body) do
+    {:error, {:token_endpoint, cause.reason}}
+  end
+
+  defp collect({:ok, conn, ref}, deadline) do
+    collect(conn, ref, deadline, %{status: nil, body: [], done?: false, failure: nil})
+  end
+
+  defp collect({:error, _failure} = error, _deadline), do: error
+
+  defp collect(conn, ref, deadline, reply) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+    wait = max(remaining, 0)
+
+    case HTTP.recv(conn, 0, wait) do
+      {:ok, conn, parts} ->
+        parts
+        |> Enum.reduce(reply, &part(&1, ref, &2))
+        |> continue(conn, ref, deadline)
+
+      {:error, conn, cause, _parts} ->
+        abandon(conn, cause)
+    end
+  end
+
+  defp part({:status, ref, status}, ref, reply), do: %{reply | status: status}
+  defp part({:data, ref, chunk}, ref, reply), do: %{reply | body: [reply.body, chunk]}
+  defp part({:done, ref}, ref, reply), do: %{reply | done?: true}
+  defp part({:error, ref, cause}, ref, reply), do: %{reply | failure: cause}
+  defp part(_other, _ref, reply), do: reply
+
+  defp continue(%{failure: nil, done?: true} = reply, conn, _ref, _deadline) do
+    {:ok, _closed} = HTTP.close(conn)
+    body = IO.iodata_to_binary(reply.body)
+
+    token_response(reply.status, body)
+  end
+
+  defp continue(%{failure: nil} = reply, conn, ref, deadline) do
+    collect(conn, ref, deadline, reply)
+  end
+
+  defp continue(%{failure: cause}, conn, _ref, _deadline), do: abandon(conn, cause)
+
+  defp abandon(conn, cause) do
+    {:ok, _closed} = HTTP.close(conn)
+
+    {:error, {:token_endpoint, cause.reason}}
+  end
 
   defp header(%{"private_key_id" => key_id}) do
     %{"alg" => "RS256", "typ" => "JWT", "kid" => key_id}

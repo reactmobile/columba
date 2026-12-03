@@ -2,8 +2,18 @@ defmodule Columba.FCM.ServiceAccountTest do
   use ExUnit.Case, async: true
 
   alias Columba.FCM.ServiceAccount
+  alias Columba.ScriptedServer
 
   require Record
+
+  @granted """
+  {
+    "access_token": "1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M",
+    "scope": "https://www.googleapis.com/auth/firebase.messaging",
+    "token_type": "Bearer",
+    "expires_in": 3600
+  }
+  """
 
   @hrl "public_key/include/public_key.hrl"
 
@@ -35,6 +45,19 @@ defmodule Columba.FCM.ServiceAccountTest do
     }
 
     %{key: key, account: account}
+  end
+
+  defp recv_http1(socket, received \\ "") do
+    {:ok, bytes} = :gen_tcp.recv(socket, 0, 1_000)
+    received = received <> bytes
+
+    with [head, body] <- String.split(received, "\r\n\r\n", parts: 2),
+         [_match, length] <- Regex.run(~r/content-length: (\d+)/i, head),
+         true <- byte_size(body) >= String.to_integer(length) do
+      received
+    else
+      _incomplete -> recv_http1(socket, received)
+    end
   end
 
   defp decode_segment(segment) do
@@ -95,16 +118,7 @@ defmodule Columba.FCM.ServiceAccountTest do
 
   describe "token_response/2" do
     test "reads the documented token response as a Bearer header and its lifetime" do
-      body = """
-      {
-        "access_token": "1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M",
-        "scope": "https://www.googleapis.com/auth/firebase.messaging",
-        "token_type": "Bearer",
-        "expires_in": 3600
-      }
-      """
-
-      assert ServiceAccount.token_response(200, body) ==
+      assert ServiceAccount.token_response(200, @granted) ==
                {:ok, "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M", 3_600_000}
     end
 
@@ -117,6 +131,117 @@ defmodule Columba.FCM.ServiceAccountTest do
 
     test "returns the status and body of a 200 without a token" do
       assert ServiceAccount.token_response(200, "{}") == {:error, {:token_endpoint, 200, "{}"}}
+    end
+  end
+
+  describe "fetch/2" do
+    setup %{account: account} do
+      listener = ScriptedServer.listen()
+      token_uri = "http://localhost:#{listener.port}/token"
+
+      %{listener: listener, local: %{account | "token_uri" => token_uri}}
+    end
+
+    test "posts a fresh assertion and returns the granted authorization", context do
+      %{listener: listener, local: account} = context
+      fetch = Task.async(fn -> ServiceAccount.fetch(account, protocols: [:http2]) end)
+      peer = ScriptedServer.accept(listener)
+      request = ScriptedServer.request(peer)
+
+      assert {":method", "POST"} in request.headers
+      assert {":path", "/token"} in request.headers
+      assert {"content-type", "application/x-www-form-urlencoded"} in request.headers
+
+      assert %{
+               "grant_type" => "urn:ietf:params:oauth:grant-type:jwt-bearer",
+               "assertion" => assertion
+             } = URI.decode_query(request.body)
+
+      [_header, claims, _signature] = String.split(assertion, ".")
+      %{"aud" => audience, "iat" => issued_at} = decode_segment(claims)
+
+      assert audience == account["token_uri"]
+      assert_in_delta issued_at, System.os_time(:second), 5
+
+      content_type = [{"content-type", "application/json; charset=UTF-8"}]
+      :ok = ScriptedServer.respond(peer, request.stream, 200, content_type, @granted)
+
+      assert Task.await(fetch) ==
+               {:ok, "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M", 3_600_000}
+
+      assert ScriptedServer.next?(peer, :closed, 1_000)
+    end
+
+    test "exchanges over HTTP/1 with a cleartext endpoint by default", %{account: account} do
+      loopback = [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}]
+      {:ok, listen_socket} = :gen_tcp.listen(0, loopback)
+      {:ok, port} = :inet.port(listen_socket)
+      local = %{account | "token_uri" => "http://localhost:#{port}/token"}
+      fetch = Task.async(fn -> ServiceAccount.fetch(local) end)
+      {:ok, socket} = :gen_tcp.accept(listen_socket, 1_000)
+      request = recv_http1(socket)
+      length = byte_size(@granted)
+
+      assert String.starts_with?(request, "POST /token HTTP/1.1\r\n")
+      assert request =~ "content-type: application/x-www-form-urlencoded\r\n"
+
+      assert request =~
+               "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion="
+
+      :ok =
+        :gen_tcp.send(socket, [
+          "HTTP/1.1 200 OK\r\n",
+          "content-type: application/json; charset=UTF-8\r\n",
+          "content-length: #{length}\r\n\r\n",
+          @granted
+        ])
+
+      assert Task.await(fetch) ==
+               {:ok, "Bearer 1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M", 3_600_000}
+
+      assert :gen_tcp.recv(socket, 0, 1_000) == {:error, :closed}
+    end
+
+    test "returns the token endpoint's refusal", %{listener: listener, local: account} do
+      fetch = Task.async(fn -> ServiceAccount.fetch(account, protocols: [:http2]) end)
+      peer = ScriptedServer.accept(listener)
+      request = ScriptedServer.request(peer)
+      body = ~s({"error":"invalid_grant","error_description":"Invalid JWT Signature."})
+      :ok = ScriptedServer.respond(peer, request.stream, 400, [], body)
+
+      assert Task.await(fetch) == {:error, {:token_endpoint, 400, body}}
+      assert ScriptedServer.next?(peer, :closed, 1_000)
+    end
+
+    test "returns the cause when the token endpoint refuses the connection", context do
+      %{listener: listener, local: account} = context
+      :ok = :gen_tcp.close(listener.socket)
+
+      assert ServiceAccount.fetch(account, protocols: [:http2]) ==
+               {:error, {:token_endpoint, :econnrefused}}
+    end
+
+    test "returns a timeout and closes when no response arrives in time", context do
+      %{listener: listener, local: account} = context
+
+      fetch =
+        Task.async(fn -> ServiceAccount.fetch(account, protocols: [:http2], timeout: 150) end)
+
+      peer = ScriptedServer.accept(listener)
+      _unanswered = ScriptedServer.request(peer)
+
+      assert Task.await(fetch) == {:error, {:token_endpoint, :timeout}}
+      assert ScriptedServer.next?(peer, :closed, 1_000)
+    end
+
+    test "returns the cause when the connection closes before the response", context do
+      %{listener: listener, local: account} = context
+      fetch = Task.async(fn -> ServiceAccount.fetch(account, protocols: [:http2]) end)
+      peer = ScriptedServer.accept(listener)
+      _unanswered = ScriptedServer.request(peer)
+      :ok = ScriptedServer.close(peer)
+
+      assert Task.await(fetch) == {:error, {:token_endpoint, :closed}}
     end
   end
 end
