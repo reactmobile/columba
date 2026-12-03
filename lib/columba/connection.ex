@@ -16,10 +16,12 @@ defmodule Columba.Connection do
     :mint,
     :connector,
     :ping,
+    :drain,
     queue: :queue.new(),
     queued: %{},
     streams: %{},
-    failures: 0
+    failures: 0,
+    timeouts: 0
   ]
 
   @type config :: %{
@@ -32,7 +34,8 @@ defmodule Columba.Connection do
           drain_timeout: pos_integer(),
           ping_timeout: pos_integer(),
           ping_interval: timeout(),
-          validate_after: timeout()
+          validate_after: timeout(),
+          max_consecutive_timeouts: pos_integer()
         }
 
   @type reply ::
@@ -69,6 +72,10 @@ defmodule Columba.Connection do
 
   A connection that received nothing for `ping_interval` pings unprompted.
   A ping unanswered for `ping_timeout` counts as a lost connection.
+
+  `max_consecutive_timeouts` requests reaching `reply_by` with no completed
+  response between them recycle the connection: it finishes its other
+  streams, closes and dials again.
   """
   @spec request(pid(), Service.request(), integer(), integer()) :: reply()
   def request(connection, {path, headers, body}, send_by, reply_by) do
@@ -225,7 +232,8 @@ defmodule Columba.Connection do
 
       {stream, streams} ->
         reply(stream.alias, {:error, :unconfirmed, :deadline})
-        data = %{data | mint: cancel(data.mint, ref), streams: streams}
+        mint = cancel(data.mint, ref)
+        data = %{data | mint: mint, streams: streams, timeouts: data.timeouts + 1}
 
         expired(state, data)
     end
@@ -350,7 +358,12 @@ defmodule Columba.Connection do
   defp fail(_state, _line, data, actions, reason), do: lose(data, reason, actions)
 
   defp expired(:draining, %{streams: streams} = data) when map_size(streams) == 0 do
-    lose(data, :goaway, [])
+    lose(data, data.drain, [])
+  end
+
+  defp expired(state, %{timeouts: timeouts, config: %{max_consecutive_timeouts: limit}} = data)
+       when state != :draining and timeouts >= limit do
+    drain(data, [], :recycling)
   end
 
   defp expired(state, data), do: {:keep_state, data, next_actions(state)}
@@ -359,12 +372,12 @@ defmodule Columba.Connection do
 
   defp settle(:draining, _line, %{streams: streams} = data, actions)
        when map_size(streams) == 0 do
-    lose(data, :goaway, actions)
+    lose(data, data.drain, actions)
   end
 
   defp settle(:draining, _line, data, actions), do: {:keep_state, data, Enum.reverse(actions)}
 
-  defp settle(_state, :goaway, data, actions), do: drain(data, actions)
+  defp settle(_state, :goaway, data, actions), do: drain(data, actions, :goaway)
 
   defp settle(:validating, :open, %{ping: nil} = data, actions) do
     flush = next_actions(:ready)
@@ -384,20 +397,20 @@ defmodule Columba.Connection do
     {:keep_state, data, Enum.reverse(actions, flush)}
   end
 
-  defp drain(data, actions) do
+  defp drain(data, actions, reason) do
     Enum.each(data.queued, fn {alias, _queued} ->
-      reply(alias, {:error, :not_sent, :goaway})
+      reply(alias, {:error, :not_sent, reason})
     end)
 
     cancelled = for {alias, _queued} <- data.queued, do: {{:timeout, {:send_by, alias}}, :cancel}
     actions = Enum.reverse(cancelled, actions)
-    data = %{data | ping: nil, queue: :queue.new(), queued: %{}}
+    data = %{data | drain: reason, ping: nil, queue: :queue.new(), queued: %{}}
 
     drained(data, actions)
   end
 
   defp drained(%{streams: streams} = data, actions) when map_size(streams) == 0 do
-    lose(data, :goaway, actions)
+    lose(data, data.drain, actions)
   end
 
   defp drained(data, actions), do: {:next_state, :draining, data, Enum.reverse(actions)}
@@ -423,10 +436,12 @@ defmodule Columba.Connection do
       data
       | mint: nil,
         ping: nil,
+        drain: nil,
         queue: :queue.new(),
         queued: %{},
         streams: %{},
-        failures: data.failures + 1
+        failures: data.failures + 1,
+        timeouts: 0
     }
 
     cancelled = reply_timers ++ send_timers
@@ -520,7 +535,7 @@ defmodule Columba.Connection do
         body = IO.iodata_to_binary(stream.body)
         reply(stream.alias, {:ok, stream.status, stream.headers, body})
 
-        {%{data | streams: streams, failures: 0},
+        {%{data | streams: streams, failures: 0, timeouts: 0},
          [{{:timeout, {:reply_by, ref}}, :cancel} | actions]}
     end
   end

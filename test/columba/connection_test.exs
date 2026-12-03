@@ -16,7 +16,8 @@ defmodule Columba.ConnectionTest do
         drain_timeout: 1_000,
         ping_timeout: 1_000,
         ping_interval: 30_000,
-        validate_after: 5_000
+        validate_after: 5_000,
+        max_consecutive_timeouts: 3
       },
       Map.new(overrides)
     )
@@ -700,6 +701,73 @@ defmodule Columba.ConnectionTest do
       :ok = ScriptedServer.auto_pong(peer, false)
 
       assert Task.await(call) == {:error, :unconfirmed, {:connection_lost, :ping_timeout}}
+      assert is_pid(ScriptedServer.accept(context.listener))
+    end
+  end
+
+  describe "consecutive requests reaching reply_by" do
+    test "recycle the connection at max_consecutive_timeouts", context do
+      connection = start_connection(context, max_consecutive_timeouts: 2)
+      peer = ScriptedServer.accept(context.listener)
+
+      for path <- ["/3/device/aa", "/3/device/bb"] do
+        call = async_request(connection, path, reply_by: 50)
+        _request = ScriptedServer.request(peer)
+
+        assert Task.await(call) == {:error, :unconfirmed, :deadline}
+      end
+
+      assert ScriptedServer.next(peer, :closed) == nil
+
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/cc")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+    end
+
+    test "start over after a completed response", context do
+      connection = start_connection(context, max_consecutive_timeouts: 2)
+      peer = ScriptedServer.accept(context.listener)
+
+      late = async_request(connection, "/3/device/aa", reply_by: 50)
+      _request = ScriptedServer.request(peer)
+      {:error, :unconfirmed, :deadline} = Task.await(late)
+
+      served = async_request(connection, "/3/device/bb")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+      {:ok, 200, [], ""} = Task.await(served)
+
+      late = async_request(connection, "/3/device/cc", reply_by: 50)
+      _request = ScriptedServer.request(peer)
+      {:error, :unconfirmed, :deadline} = Task.await(late)
+
+      refute ScriptedServer.next?(peer, :closed, 100)
+      assert data(connection).timeouts == 1
+    end
+
+    test "let the other streams finish before the connection closes", context do
+      connection = start_connection(context, max_consecutive_timeouts: 1)
+      peer = ScriptedServer.accept(context.listener)
+      slow = async_request(connection, "/3/device/aa")
+      %{stream: slow_stream} = ScriptedServer.request(peer)
+      late = async_request(connection, "/3/device/bb", reply_by: 50)
+      _request = ScriptedServer.request(peer)
+
+      assert Task.await(late) == {:error, :unconfirmed, :deadline}
+      assert state(connection) == :draining
+
+      turned_away = from_now(2_000)
+
+      assert Connection.request(connection, {"/3/device/cc", [], "{}"}, turned_away, turned_away) ==
+               {:error, :not_sent, :draining}
+
+      :ok = ScriptedServer.respond(peer, slow_stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(slow) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+      assert ScriptedServer.next(peer, :closed) == nil
       assert is_pid(ScriptedServer.accept(context.listener))
     end
   end
