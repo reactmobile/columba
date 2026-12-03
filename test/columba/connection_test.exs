@@ -12,7 +12,8 @@ defmodule Columba.ConnectionTest do
         transport_opts: [],
         connect_timeout: 1_000,
         backoff_min: 10,
-        backoff_max: 100
+        backoff_max: 100,
+        drain_timeout: 1_000
       },
       Map.new(overrides)
     )
@@ -354,6 +355,125 @@ defmodule Columba.ConnectionTest do
 
       assert {:ok, 200, [], ""} = Task.await(call)
     end
+  end
+
+  describe "GOAWAY" do
+    setup context do
+      connection =
+        start_connection(context, drain_timeout: Map.get(context, :drain_timeout, 1_000))
+
+      peer = ScriptedServer.accept(context.listener)
+
+      %{connection: connection, peer: peer}
+    end
+
+    test "answers not_sent for streams above the last stream id and lets the rest finish",
+         %{connection: connection, peer: peer} do
+      first = async_request(connection, "/3/device/aa")
+      %{stream: first_stream} = ScriptedServer.request(peer)
+      second = async_request(connection, "/3/device/bb")
+      %{stream: _second_stream} = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.goaway(peer, first_stream, :no_error, ~s({"reason":"Shutdown"}))
+
+      assert Task.await(second) == {:error, :not_sent, :goaway}
+
+      :ok = ScriptedServer.respond(peer, first_stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(first) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+    end
+
+    test "closes once its streams finish and dials a new connection", context do
+      %{connection: connection, peer: peer, listener: listener} = context
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.goaway(peer, request.stream, :no_error)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+      {:ok, 200, [], ""} = Task.await(call)
+
+      assert ScriptedServer.next(peer, :closed) == nil
+
+      peer = ScriptedServer.accept(listener)
+      call = async_request(connection, "/3/device/bb")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-2"}], "")
+
+      assert Task.await(call) == {:ok, 200, [{"apns-id", "id-2"}], ""}
+    end
+
+    test "answers not_sent at once for a request arriving while streams finish", context do
+      %{connection: connection, peer: peer} = context
+      first = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.goaway(peer, request.stream, :no_error)
+      wait_until(fn -> state(connection) == :draining end)
+
+      late = from_now(2_000)
+
+      assert Connection.request(connection, {"/3/device/bb", [], "{}"}, late, late) ==
+               {:error, :not_sent, :draining}
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(first)
+    end
+
+    @tag drain_timeout: 100
+    test "answers unconfirmed for streams unfinished at the drain timeout", context do
+      %{connection: connection, peer: peer, listener: listener} = context
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.goaway(peer, request.stream, :no_error)
+
+      assert Task.await(call) == {:error, :unconfirmed, :drain_timeout}
+      assert ScriptedServer.next(peer, :closed) == nil
+      assert is_pid(ScriptedServer.accept(listener))
+    end
+
+    test "with an error code still lets streams up to the last stream id finish", context do
+      %{connection: connection, peer: peer, listener: listener} = context
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.goaway(peer, request.stream, :enhance_your_calm, "too_many_pings")
+      wait_until(fn -> state(connection) == :draining end)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(call) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+      assert is_pid(ScriptedServer.accept(listener))
+    end
+
+    test "a stream cancelled at reply_by while draining completes the drain", context do
+      %{connection: connection, peer: peer, listener: listener} = context
+      call = async_request(connection, "/3/device/aa", reply_by: 100)
+      request = ScriptedServer.request(peer)
+
+      :ok = ScriptedServer.goaway(peer, request.stream, :no_error)
+
+      assert Task.await(call) == {:error, :unconfirmed, :deadline}
+      assert is_pid(ScriptedServer.accept(listener))
+    end
+  end
+
+  describe "GOAWAY before the first ping is acknowledged" do
+    test "answers not_sent for the queued requests and dials again", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener, auto_pong: false)
+      call = async_request(connection, "/3/device/aa")
+      wait_until(fn -> map_size(data(connection).queued) == 1 end)
+
+      :ok = ScriptedServer.goaway(peer, 0, :no_error, ~s({"reason":"BadCertificateEnvironment"}))
+
+      assert Task.await(call) == {:error, :not_sent, :goaway}
+      assert is_pid(ScriptedServer.accept(context.listener))
+    end
+  end
+
+  defp state(connection) do
+    {state, _data} = :sys.get_state(connection)
+
+    state
   end
 
   defp data(connection) do

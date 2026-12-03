@@ -27,7 +27,8 @@ defmodule Columba.Connection do
           transport_opts: keyword(),
           connect_timeout: pos_integer(),
           backoff_min: pos_integer(),
-          backoff_max: pos_integer()
+          backoff_max: pos_integer(),
+          drain_timeout: pos_integer()
         }
 
   @type reply ::
@@ -50,6 +51,10 @@ defmodule Columba.Connection do
 
   A connection lost with the request queued answers `:not_sent`. A connection
   lost with the request in flight answers `:unconfirmed`.
+
+  After GOAWAY the connection finishes the streams the server accepted. It
+  answers `:not_sent` for the streams the server left unprocessed, for queued
+  requests and for requests arriving meanwhile.
   """
   @spec request(pid(), Service.request(), integer(), integer()) :: reply()
   def request(connection, {path, headers, body}, send_by, reply_by) do
@@ -86,7 +91,21 @@ defmodule Columba.Connection do
     {:keep_state_and_data, [{:state_timeout, delay, :redial}]}
   end
 
+  def handle_event(:enter, _previous, :draining, data) do
+    {:keep_state_and_data, [{:state_timeout, data.config.drain_timeout, :undrained}]}
+  end
+
   def handle_event(:enter, _previous, _state, _data), do: :keep_state_and_data
+
+  def handle_event(:state_timeout, :undrained, :draining, data) do
+    Enum.each(data.streams, fn {_ref, stream} ->
+      reply(stream.alias, {:error, :unconfirmed, :drain_timeout})
+    end)
+
+    cancelled = for {ref, _stream} <- data.streams, do: {{:timeout, {:reply_by, ref}}, :cancel}
+
+    lose(%{data | streams: %{}}, :drain_timeout, cancelled)
+  end
 
   def handle_event(:state_timeout, :redial, :backoff, data), do: {:next_state, :connecting, data}
 
@@ -123,6 +142,17 @@ defmodule Columba.Connection do
     {:next_state, :backoff, %{data | connector: nil, failures: data.failures + 1}}
   end
 
+  def handle_event(
+        :cast,
+        {:request, alias, _path, _headers, _body, _send_by, _reply_by},
+        :draining,
+        _data
+      ) do
+    reply(alias, {:error, :not_sent, :draining})
+
+    :keep_state_and_data
+  end
+
   def handle_event(:cast, {:request, alias, path, headers, body, send_by, reply_by}, state, data) do
     queued = %{path: path, headers: headers, body: body, send_by: send_by, reply_by: reply_by}
 
@@ -149,15 +179,16 @@ defmodule Columba.Connection do
     end
   end
 
-  def handle_event({:timeout, {:reply_by, ref}}, :expired, _state, data) do
+  def handle_event({:timeout, {:reply_by, ref}}, :expired, state, data) do
     case Map.pop(data.streams, ref) do
       {nil, _streams} ->
         :keep_state_and_data
 
       {stream, streams} ->
         reply(stream.alias, {:error, :unconfirmed, :deadline})
+        data = %{data | mint: cancel(data.mint, ref), streams: streams}
 
-        {:keep_state, %{data | mint: cancel(data.mint, ref), streams: streams}}
+        settle(state, :open, data, [])
     end
   end
 
@@ -170,18 +201,19 @@ defmodule Columba.Connection do
 
   def handle_event(:internal, :flush, _state, _data), do: :keep_state_and_data
 
-  def handle_event(:info, message, state, data) when state in [:validating, :ready] do
+  def handle_event(:info, message, state, data) when state in [:validating, :ready, :draining] do
     case HTTP2.stream(data.mint, message) do
       {:ok, mint, responses} ->
         {data, actions} = Enum.reduce(responses, {%{data | mint: mint}, []}, &response/2)
-        open? = HTTP2.open?(mint, :read)
+        line = line(mint)
 
-        settle(state, open?, data, actions)
+        settle(state, line, data, actions)
 
       {:error, mint, %{reason: reason}, responses} ->
         {data, actions} = Enum.reduce(responses, {%{data | mint: mint}, []}, &response/2)
+        line = line(mint)
 
-        lose(data, reason, actions)
+        fail(state, line, data, actions, reason)
 
       :unknown ->
         :keep_state_and_data
@@ -237,19 +269,65 @@ defmodule Columba.Connection do
   defp flush_actions(:ready), do: [{:next_event, :internal, :flush}]
   defp flush_actions(_state), do: []
 
-  defp settle(_state, false, data, actions), do: lose(data, :closed, actions)
+  defp line(mint) do
+    cond do
+      HTTP2.open?(mint, :write) -> :open
+      HTTP2.open?(mint, :read) -> :goaway
+      true -> :closed
+    end
+  end
 
-  defp settle(:validating, true, %{ping: nil} = data, actions) do
+  # Mint leaves the socket passive when it returns an error. A GOAWAY with an
+  # error code is such a return, and the streams it spares still need reading.
+  defp fail(state, :goaway, data, actions, reason) do
+    case HTTP2.set_mode(data.mint, :active) do
+      {:ok, mint} -> settle(state, :goaway, %{data | mint: mint}, actions)
+      {:error, _error} -> lose(data, reason, actions)
+    end
+  end
+
+  defp fail(_state, _line, data, actions, reason), do: lose(data, reason, actions)
+
+  defp settle(_state, :closed, data, actions), do: lose(data, :closed, actions)
+
+  defp settle(:draining, _line, %{streams: streams} = data, actions)
+       when map_size(streams) == 0 do
+    lose(data, :goaway, actions)
+  end
+
+  defp settle(:draining, _line, data, actions), do: {:keep_state, data, Enum.reverse(actions)}
+
+  defp settle(_state, :goaway, data, actions), do: drain(data, actions)
+
+  defp settle(:validating, :open, %{ping: nil} = data, actions) do
     flush = flush_actions(:ready)
 
     {:next_state, :ready, data, Enum.reverse(actions, flush)}
   end
 
-  defp settle(state, true, data, actions) do
+  defp settle(state, :open, data, actions) do
     flush = flush_actions(state)
 
     {:keep_state, data, Enum.reverse(actions, flush)}
   end
+
+  defp drain(data, actions) do
+    Enum.each(data.queued, fn {alias, _queued} ->
+      reply(alias, {:error, :not_sent, :goaway})
+    end)
+
+    cancelled = for {alias, _queued} <- data.queued, do: {{:timeout, {:send_by, alias}}, :cancel}
+    actions = Enum.reverse(cancelled, actions)
+    data = %{data | ping: nil, queue: :queue.new(), queued: %{}}
+
+    drained(data, actions)
+  end
+
+  defp drained(%{streams: streams} = data, actions) when map_size(streams) == 0 do
+    lose(data, :goaway, actions)
+  end
+
+  defp drained(data, actions), do: {:next_state, :draining, data, Enum.reverse(actions)}
 
   defp lose(data, reason, actions) do
     {:ok, _closed} = HTTP2.close(data.mint)
@@ -362,6 +440,18 @@ defmodule Columba.Connection do
     end
   end
 
+  defp response({:error, ref, %{reason: reason}}, {data, actions}) do
+    case Map.pop(data.streams, ref) do
+      {nil, _streams} ->
+        {data, actions}
+
+      {stream, streams} ->
+        reply(stream.alias, stream_error(reason))
+
+        {%{data | streams: streams}, [{{:timeout, {:reply_by, ref}}, :cancel} | actions]}
+    end
+  end
+
   defp response({:pong, ref}, {%{ping: ref} = data, actions}), do: {%{data | ping: nil}, actions}
 
   defp response(_other, accumulated), do: accumulated
@@ -372,6 +462,9 @@ defmodule Columba.Connection do
       _settled -> data
     end
   end
+
+  defp stream_error(:unprocessed), do: {:error, :not_sent, :goaway}
+  defp stream_error(reason), do: {:error, :unconfirmed, {:stream_error, reason}}
 
   defp reply(alias, reply), do: send(alias, {alias, reply})
 end
