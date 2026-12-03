@@ -72,7 +72,9 @@ defmodule Columba.APNS do
           identifier.
         * `{:certificate, ssl_options}` presents a TLS client certificate.
           `ssl_options` names it the way `:ssl` takes it: `:certfile` and
-          `:keyfile`, `:cert` and `:key`, or `:certs_keys`.
+          `:keyfile`, `:cert` and `:key`, or `:certs_keys`. PEM files go
+          under `:certfile` and `:keyfile`. `:cert` takes DER and `:key`
+          takes `{type, der}`.
       """
     ]
   ]
@@ -229,11 +231,31 @@ defmodule Columba.APNS do
 
   defp credentials(_other), do: refuse("expected {:token, keyword} or {:certificate, keyword}")
 
-  defp certificate(true, ssl_options), do: {nil, ssl_options}
+  defp certificate(true, ssl_options) do
+    key = Keyword.get(ssl_options, :key)
+
+    ssl_options
+    |> Keyword.get(:cert)
+    |> List.wrap()
+    |> Enum.any?(&pem?/1)
+    |> encoded(key, ssl_options)
+  end
 
   defp certificate(false, _ssl_options) do
     refuse("expected a certificate under :cert, :certfile or :certs_keys")
   end
+
+  defp pem?(cert), do: is_binary(cert) and String.contains?(cert, "-----BEGIN")
+
+  defp encoded(true, _key, _ssl_options) do
+    refuse("expected :cert to be DER. :certfile names a PEM file")
+  end
+
+  defp encoded(false, key, _ssl_options) when is_binary(key) do
+    refuse("expected :key to be {type, der} or a map. :keyfile names a PEM file")
+  end
+
+  defp encoded(false, _key, ssl_options), do: {nil, ssl_options}
 
   defp signer({:ok, key}, key_id, team_id) when is_binary(key_id) and is_binary(team_id) do
     source = fn ->

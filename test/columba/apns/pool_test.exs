@@ -145,6 +145,40 @@ defmodule Columba.APNS.PoolTest do
       refute Exception.message(error) =~ "ECPrivateKey"
     end
 
+    test "refuses PEM text under :cert and names :certfile for it", %{name: name} do
+      certificate = :public_key.pem_encode([{:Certificate, "certificate bytes", :not_encrypted}])
+      authentication = {:certificate, cert: certificate, keyfile: "key.pem"}
+
+      error =
+        assert_raise ArgumentError, ~r/:authentication option.*:cert to be DER.*:certfile/, fn ->
+          APNS.child_spec(name: name, authentication: authentication)
+        end
+
+      refute Exception.message(error) =~ "BEGIN CERTIFICATE"
+    end
+
+    test "refuses PEM text among a list under :cert", %{name: name} do
+      certificate = :public_key.pem_encode([{:Certificate, "certificate bytes", :not_encrypted}])
+      authentication = {:certificate, cert: [<<48, 3, 1, 1, 0>>, certificate], keyfile: "key.pem"}
+
+      assert_raise ArgumentError, ~r/:cert to be DER/, fn ->
+        APNS.child_spec(name: name, authentication: authentication)
+      end
+    end
+
+    test "refuses a binary under :key and keeps it out of the message", context do
+      %{name: name, pem: pem} = context
+      authentication = {:certificate, certfile: "cert.pem", key: pem}
+
+      error =
+        assert_raise ArgumentError, ~r/:authentication option.*:key.*:keyfile/, fn ->
+          APNS.child_spec(name: name, authentication: authentication)
+        end
+
+      refute Exception.message(error) =~ "BEGIN PRIVATE KEY"
+      refute inspect(error) =~ "BEGIN PRIVATE KEY"
+    end
+
     test "is a supervisor identified by the pool name", %{name: name, opts: opts} do
       assert %{id: {Columba.Pool, ^name}, type: :supervisor} = APNS.child_spec(opts)
     end

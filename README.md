@@ -48,7 +48,7 @@ Supervisor.start_link(children, strategy: :one_for_one)
 | Value | Effect |
 |---|---|
 | `{:token, key: pem, key_id: id, team_id: id}` | Signs an ES256 provider token from the `.p8` key and sends it as `authorization: bearer …`. The pool replaces the token every 41 minutes 40 seconds. |
-| `{:certificate, ssl_options}` | Presents a TLS client certificate. `ssl_options` contains `:certfile` and `:keyfile`, `:cert` and `:key`, or `:certs_keys`, as `:ssl` takes them. |
+| `{:certificate, ssl_options}` | Presents a TLS client certificate. `ssl_options` contains `:certfile` and `:keyfile`, `:cert` and `:key`, or `:certs_keys`, as `:ssl` takes them. PEM files go under `:certfile` and `:keyfile`. `:cert` takes DER and `:key` takes `{type, der}`. |
 
 `environment: :development` dials `api.sandbox.push.apple.com`. `:endpoint`
 takes `{:https, host, port}` and replaces the host, for example
