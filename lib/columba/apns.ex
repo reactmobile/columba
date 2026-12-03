@@ -303,7 +303,10 @@ defmodule Columba.APNS do
   defp retry_after_ms(_status), do: nil
 
   defp invalidated_at(timestamp) when is_integer(timestamp) do
-    DateTime.from_unix!(timestamp, :millisecond)
+    case DateTime.from_unix(timestamp, :millisecond) do
+      {:ok, confirmed_at} -> confirmed_at
+      {:error, _out_of_range} -> nil
+    end
   end
 
   defp invalidated_at(_absent), do: nil

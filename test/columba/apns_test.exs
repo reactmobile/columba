@@ -88,6 +88,13 @@ defmodule Columba.APNSTest do
                APNS.response(410, [], body)
     end
 
+    test "a timestamp outside the calendar leaves invalidated_at empty" do
+      body = ~s({"reason":"Unregistered","timestamp":99999999999999999})
+
+      assert {:error, %Error{class: :invalid_token, invalidated_at: nil}} =
+               APNS.response(410, [], body)
+    end
+
     test "a 5XX asks for the 15 minute wait APNs documents" do
       body = ~s({"reason":"Shutdown"})
 
