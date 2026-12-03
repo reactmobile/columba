@@ -123,6 +123,21 @@ defmodule Columba.ScriptedServerTest do
     assert ScriptedServer.next(peer, :ping) == <<0::64>>
   end
 
+  test "reports the settings the client announces" do
+    listener = ScriptedServer.listen()
+
+    {:ok, _conn} =
+      Mint.HTTP.connect(:http, "localhost", listener.port,
+        protocols: [:http2],
+        mode: :passive,
+        client_settings: [enable_push: false]
+      )
+
+    peer = ScriptedServer.accept(listener)
+
+    assert {:enable_push, 0} in ScriptedServer.next(peer, :settings)
+  end
+
   test "settings/2 announces new settings on a served connection", context do
     %{listener: listener, conn: conn} = context
     peer = ScriptedServer.accept(listener, settings: [max_concurrent_streams: 1])

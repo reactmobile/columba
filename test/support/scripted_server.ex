@@ -6,6 +6,8 @@ defmodule Columba.ScriptedServer do
   the server sends. What the client sends arrives in the test process mailbox
   and is read with `request/2` and `next/3`.
 
+  The client's SETTINGS arrive as a list of `{name, value}`.
+
   A served connection acknowledges SETTINGS on its own. It answers PING unless
   `auto_pong: false` is given, and returns connection flow-control credit for
   each DATA frame unless `replenish: false` is given.
@@ -38,6 +40,8 @@ defmodule Columba.ScriptedServer do
     max_frame_size: 0x5,
     max_header_list_size: 0x6
   }
+
+  @setting_names Map.new(@setting_ids, fn {name, id} -> {id, name} end)
 
   @error_codes [
     :no_error,
@@ -90,7 +94,15 @@ defmodule Columba.ScriptedServer do
         }
   @type peer :: pid()
   @type kind ::
-          :request | :ping | :pong | :reset | :goaway | :settings_ack | :window_update | :closed
+          :request
+          | :ping
+          | :pong
+          | :reset
+          | :goaway
+          | :settings
+          | :settings_ack
+          | :window_update
+          | :closed
 
   @doc """
   Listens on a loopback port owned by the calling process. Port 0 picks an
@@ -453,8 +465,17 @@ defmodule Columba.ScriptedServer do
     notify(state, :settings_ack, nil)
   end
 
-  defp received(state, @settings, _flags, 0, _params) do
-    transmit(state, encode(@settings, @ack, 0, <<>>))
+  defp received(state, @settings, _flags, 0, params) do
+    announced =
+      for <<id::16, value::32 <- params>> do
+        name = Map.get(@setting_names, id, id)
+
+        {name, value}
+      end
+
+    state
+    |> notify(:settings, announced)
+    |> transmit(encode(@settings, @ack, 0, <<>>))
   end
 
   defp received(state, @ping, flags, 0, opaque) when (flags &&& @ack) == @ack do
