@@ -62,7 +62,7 @@ defmodule Columba.FCM do
   @doc """
   Reads an FCM response as a receipt or an error.
 
-  The reason comes from the `FcmError` detail, or from the error's `status`
+  `reason` comes from the `FcmError` detail, or from the error's `status`
   field when the detail is absent. Codes and first retry waits follow
   Firebase's `ErrorCode` reference.
   """
