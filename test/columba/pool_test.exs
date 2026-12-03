@@ -77,6 +77,28 @@ defmodule Columba.PoolTest do
     wait_until(fn -> Registry.meta(name, :authorization) == {:ok, "bearer from-source"} end)
   end
 
+  test "replaces a crashed authorization process and leaves the connections", context do
+    %{listener: listener, name: name, config: config} = context
+    source = fn -> {:ok, "bearer from-source", 60_000} end
+    authorization = %{source: source, source_timeout: 1_000}
+    start_supervised!({Pool, %{config | authorization: authorization}})
+    for _slot <- 1..3, do: ScriptedServer.accept(listener)
+    wait_until(fn -> length(ready(name)) == 3 end)
+    connections = Enum.sort(ready(name))
+    [{crashed, nil}] = Registry.lookup(name, :authorization)
+
+    Process.exit(crashed, :kill)
+
+    wait_until(fn ->
+      match?(
+        [{replacement, nil}] when replacement != crashed,
+        Registry.lookup(name, :authorization)
+      )
+    end)
+
+    assert Enum.sort(ready(name)) == connections
+  end
+
   test "config/1 raises for a pool that was never started" do
     assert_raise ArgumentError, fn -> Pool.config(Columba.PoolTest.NeverStarted) end
   end

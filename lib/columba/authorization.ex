@@ -65,6 +65,8 @@ defmodule Columba.Authorization do
   def init(config) do
     Process.set_label({__MODULE__, config.registry})
     {:ok, _owner} = Registry.register(config.registry, :authorization, nil)
+    # The registry keeps its meta when this process restarts.
+    :ok = Registry.delete_meta(config.registry, :authorization)
 
     {:ok, :fetching, %__MODULE__{config: config}}
   end

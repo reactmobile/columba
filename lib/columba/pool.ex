@@ -63,10 +63,9 @@ defmodule Columba.Pool do
   @spec tasks(name()) :: {:via, Registry, {name(), :tasks}}
   def tasks(name), do: {:via, Registry, {name, :tasks}}
 
-  # The registry holds every name and entry below it. The authorization
-  # process and the connections run their blocking calls through the task
-  # supervisor. `:rest_for_one` restarts whatever was started after the child
-  # that died.
+  # The registry holds every name and entry below it, and the task supervisor
+  # runs the blocking calls of the processes after it. `:rest_for_one`
+  # restarts those processes along with either one.
   @impl Supervisor
   def init(config) do
     static = %{
@@ -109,7 +108,13 @@ defmodule Columba.Pool do
 
     authorization = Authorization.child_spec(wired)
 
-    [authorization, connections]
+    authorized = %{
+      id: :authorized_connections,
+      type: :supervisor,
+      start: {Supervisor, :start_link, [[authorization, connections], [strategy: :one_for_one]]}
+    }
+
+    [authorized]
   end
 
   defp connection_specs(config, tasks) do

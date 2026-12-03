@@ -59,6 +59,19 @@ defmodule Columba.AuthorizationTest do
     assert Authorization.fetch(registry, from_now(0)) == {:ok, "bearer first"}
   end
 
+  test "a restarted process withdraws the authorization its predecessor published", context do
+    %{registry: registry, config: config} = context
+    start_supervised!({Authorization, config})
+    answer({:ok, "bearer first", 60_000})
+    wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+    crashed = authorization(registry)
+
+    Process.exit(crashed, :kill)
+    _restarted = next_source()
+
+    assert published(registry) == :error
+  end
+
   test "fetch/2 waits for the first authorization", %{registry: registry, config: config} do
     start_supervised!({Authorization, config})
     task = next_source()

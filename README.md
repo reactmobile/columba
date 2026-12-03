@@ -237,13 +237,17 @@ Each connection is a state machine over one Mint HTTP/2 socket.
 
 ```
 Columba.APNS / Columba.FCM (Supervisor, rest_for_one)
-├── Registry                 names, connection states, authorization header
-├── Task.Supervisor          dials, credential source runs, push_many tasks
-├── Columba.Authorization    present with a credential source
+├── Registry                     names, connection states, authorization header
+├── Task.Supervisor              dials, credential source runs, push_many tasks
 └── Supervisor (one_for_one)
-    ├── Columba.Connection   slot 1
-    └── Columba.Connection   slot 2 … pool_size
+    ├── Columba.Authorization
+    └── Supervisor (one_for_one)
+        ├── Columba.Connection   slot 1
+        └── Columba.Connection   slot 2 … pool_size
 ```
+
+A pool with certificate authentication has no credential source. Its
+connections supervisor runs directly under the pool.
 
 A push reads the authorization header and the connection table from ETS and
 talks to one connection process.
