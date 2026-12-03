@@ -6,7 +6,20 @@ defmodule Columba.TelemetryTest do
   alias Columba.Telemetry
 
   @connection %{pool: MyApp.APNS, slot: 2, endpoint: {:https, "api.push.apple.com", 443}}
-  @named "Columba MyApp.APNS connection 2 to api.push.apple.com:443"
+  @dialed "pool=MyApp.APNS slot=2 host=api.push.apple.com port=443"
+
+  @keys [
+    :pool,
+    :slot,
+    :host,
+    :port,
+    :duration_ms,
+    :failures,
+    :reason,
+    :in_flight,
+    :queued,
+    :lifetime_s
+  ]
 
   setup do
     :ok = Telemetry.attach_default_logger()
@@ -16,14 +29,15 @@ defmodule Columba.TelemetryTest do
   defp native(ms), do: System.convert_time_unit(ms, :millisecond, :native)
 
   defp logged(event, measurements, metadata) do
-    capture_log(fn -> :telemetry.execute(event, measurements, metadata) end)
+    capture_log([format: "[$level] $message $metadata\n", metadata: @keys], fn ->
+      :telemetry.execute(event, measurements, metadata)
+    end)
   end
 
   test "logs a connection coming up with its dial time" do
     log = logged([:columba, :connection, :up], %{duration: native(153)}, @connection)
 
-    assert log =~ "[info]"
-    assert log =~ @named <> " is up after 153 ms"
+    assert log =~ "[info] [Columba] connection up " <> @dialed <> " duration_ms=153"
   end
 
   test "logs a failed dial as a warning" do
@@ -31,32 +45,35 @@ defmodule Columba.TelemetryTest do
     metadata = Map.put(@connection, :reason, :timeout)
     log = logged([:columba, :connection, :dial_error], measurements, metadata)
 
-    assert log =~ "[warning]"
-    assert log =~ @named <> " failed to dial after 10000 ms: :timeout (failure 3 in a row)"
+    assert log =~
+             "[warning] [Columba] dial failed " <>
+               @dialed <> " duration_ms=10000 failures=3 reason=:timeout"
   end
 
   test "logs a drain with the requests it leaves" do
     metadata = Map.put(@connection, :reason, :goaway)
     log = logged([:columba, :connection, :drain], %{in_flight: 4, queued: 2}, metadata)
 
-    assert log =~ "[info]"
-    assert log =~ @named <> " is draining: :goaway, 4 in flight, 2 handed back"
+    assert log =~
+             "[info] [Columba] connection draining " <>
+               @dialed <> " reason=:goaway in_flight=4 queued=2"
   end
 
   test "logs a connection going down as a warning" do
     metadata = Map.put(@connection, :reason, :closed)
     log = logged([:columba, :connection, :down], %{in_flight: 1, queued: 0}, metadata)
 
-    assert log =~ "[warning]"
-    assert log =~ @named <> " is down: :closed, failing 1 in flight and 0 queued"
+    assert log =~
+             "[warning] [Columba] connection down " <>
+               @dialed <> " reason=:closed in_flight=1 queued=0"
   end
 
   test "logs an authorization refresh with its lifetime" do
     metadata = %{pool: MyApp.FCM, lifetime: 3_600_000}
     log = logged([:columba, :authorization, :refresh], %{duration: native(212)}, metadata)
 
-    assert log =~ "[info]"
-    assert log =~ "Columba MyApp.FCM authorization refreshed in 212 ms, valid for 3600 s"
+    assert log =~
+             "[info] [Columba] authorization refreshed pool=MyApp.FCM duration_ms=212 lifetime_s=3600"
   end
 
   test "logs a failed credential source as a warning" do
@@ -65,16 +82,24 @@ defmodule Columba.TelemetryTest do
     metadata = %{pool: MyApp.FCM, reason: reason}
     log = logged([:columba, :authorization, :error], measurements, metadata)
 
-    assert log =~ "[warning]"
-    assert log =~ "Columba MyApp.FCM authorization failed after 80 ms: " <> inspect(reason)
-    assert log =~ "(failure 2 in a row)"
+    assert log =~
+             "[warning] [Columba] authorization failed pool=MyApp.FCM duration_ms=80 failures=2 reason=" <>
+               inspect(reason)
   end
 
   test "logs an expired authorization as a warning" do
     log = logged([:columba, :authorization, :expired], %{}, %{pool: MyApp.FCM})
 
-    assert log =~ "[warning]"
-    assert log =~ "Columba MyApp.FCM authorization expired"
+    assert log =~ "[warning] [Columba] authorization expired pool=MyApp.FCM"
+  end
+
+  test "keeps every value out of the message" do
+    plain =
+      capture_log([format: "$message\n", metadata: []], fn ->
+        :telemetry.execute([:columba, :connection, :up], %{duration: native(153)}, @connection)
+      end)
+
+    assert plain == "[Columba] connection up\n"
   end
 
   test "stays silent about pings and pushes" do

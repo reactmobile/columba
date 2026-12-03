@@ -275,7 +275,9 @@ talks to one connection process.
 | `[:columba, :authorization, :expired]` | An authorization reached the end of its lifetime with no successor. |
 
 `Columba.Telemetry.attach_default_logger/0` logs the connection and
-authorization events.
+authorization events. Each line is a fixed message such as
+`[Columba] connection down`, and its values (`pool`, `slot`, `host`, `port`,
+`reason`, `duration_ms`, …) are Logger metadata.
 
 ## Development
 
