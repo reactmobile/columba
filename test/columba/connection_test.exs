@@ -1383,6 +1383,47 @@ defmodule Columba.ConnectionTest do
 
       refute log =~ "key-marker"
     end
+
+    test "reports a crash inside :ssl and none of the key it crashed on", context do
+      %{telemetry: telemetry, registry: registry} = context
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      {:ECPrivateKey, der} = pki.client[:key]
+      transport_opts = Keyword.put(pki.client, :key, {:RSAPrivateKey, der})
+
+      scalar =
+        :ECPrivateKey
+        |> :public_key.der_decode(der)
+        |> elem(2)
+        |> binary_part(0, 6)
+        |> :binary.bin_to_list()
+
+      spaced = Enum.join(scalar, ", ")
+      packed = Enum.join(scalar, ",")
+
+      log =
+        capture_log(fn ->
+          endpoint = {:https, "localhost", listener.port}
+          opts = [endpoint: endpoint, transport_opts: transport_opts]
+          connection = start_connection(context, opts)
+
+          assert_receive {[:columba, :connection, :dial_error], ^telemetry, _measurements,
+                          %{pool: ^registry, reason: {:exit, names}}},
+                         1_000
+
+          request = {"/3/device/aa", [], "{}"}
+          send_by = from_now(50)
+          answer = Connection.request(connection, request, send_by, send_by)
+          dialing = :sys.get_state(connection)
+          shown = inspect({names, answer, dialing}, limit: :infinity, printable_limit: :infinity)
+
+          assert {:error, :not_sent, {:deadline, {:exit, ^names}}} = answer
+          refute shown =~ spaced
+        end)
+
+      refute log =~ spaced
+      refute log =~ packed
+    end
   end
 
   describe "a dial that :ssl refuses for its options" do
