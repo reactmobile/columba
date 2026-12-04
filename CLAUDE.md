@@ -31,7 +31,7 @@ Internal modules are `@moduledoc false`. Their roles:
 | `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
 | `Columba.Service` | behaviour (`request/2`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement, and `encode/1` for their JSON bodies |
 | `Columba.Options` | tuning schema shared by both services, `validate!/2` for a service's options, and the pool config they build |
-| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial`, `Columba.FieldValue` | pure functions |
+| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial`, `Columba.Crash`, `Columba.FieldValue` | pure functions |
 
 ## Invariants
 
@@ -142,7 +142,7 @@ Internal modules are `@moduledoc false`. Their roles:
   the option's name alone. Pass every `connect` error through it.
 - `:ssl.connect/4` exits with the terms its process crashed on. For an
   inline key that fails to decode as its type, they include key bytes. The
-  dial task catches every crash and answers `Columba.Dial.crash/3`: the
+  dial task catches every crash and answers `Columba.Crash.names/3`: the
   kind and the names in the reason. `Columba.Dial.keys_decode?/1` runs the
   same decode on the `{:certificate, …}` options and on `:transport_opts`
   at pool start.
