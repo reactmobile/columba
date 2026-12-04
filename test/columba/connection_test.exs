@@ -95,6 +95,19 @@ defmodule Columba.ConnectionTest do
       assert Task.await(call) == {:ok, 200, [{"apns-id", "id-1"}], ""}
     end
 
+    test "serves a request after a message it has no use for", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+
+      send(connection, :stray)
+      call = async_request(connection, "/3/device/aa")
+      request = ScriptedServer.request(peer)
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
+
+      assert Task.await(call) == {:ok, 200, [{"apns-id", "id-1"}], ""}
+    end
+
     test "replies with the status and body of a refusal", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener)
