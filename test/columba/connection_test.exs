@@ -397,6 +397,27 @@ defmodule Columba.ConnectionTest do
       assert [redialing] = Task.Supervisor.children(context.tasks)
       assert redialing != dialing
     end
+
+    test "reports the tag of the exit that ended the dialing task", context do
+      %{registry: registry} = context
+      events = [[:columba, :connection, :dial_error]]
+      telemetry = :telemetry_test.attach_event_handlers(self(), events)
+      on_exit(fn -> :telemetry.detach(telemetry) end)
+      endpoint = {:https, "localhost", context.listener.port}
+
+      _connection =
+        start_connection(context, endpoint: endpoint, connect_timeout: 5_000, backoff_min: 10)
+
+      {:ok, _first} = :gen_tcp.accept(context.listener.socket, 1_000)
+      [dialing] = Task.Supervisor.children(context.tasks)
+      Process.exit(dialing, {:shutdown, "key-marker"})
+
+      assert_receive {[:columba, :connection, :dial_error], ^telemetry, _measurements,
+                      %{pool: ^registry, reason: reason}},
+                     1_000
+
+      assert reason == {:exit, :shutdown}
+    end
   end
 
   describe "a dropped connection" do

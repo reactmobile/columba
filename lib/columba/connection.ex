@@ -264,7 +264,9 @@ defmodule Columba.Connection do
          :connecting,
          %{connector: %Task{ref: ref}} = data
        ) do
-    undialed(data, {:exit, reason})
+    crash = Crash.names(:exit, reason, [])
+
+    undialed(data, crash)
   end
 
   defp transition(:cast, {:request, alias, _sealed, _send_by, _reply_by}, :draining, _data) do
