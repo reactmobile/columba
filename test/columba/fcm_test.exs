@@ -31,7 +31,7 @@ defmodule Columba.FCMTest do
     })
   end
 
-  describe "request/3" do
+  describe "request/2" do
     test "builds the documented send request" do
       notification =
         Notification.new({:token, "bk3RNwTe3H0:CI2k_HHwgIpoDKCIZvvDMExUdFQ3P1"}, %{
@@ -41,15 +41,10 @@ defmodule Columba.FCMTest do
           }
         })
 
-      {path, headers, body} =
-        FCM.request(notification, %{project: "myproject-b5ae1"}, "Bearer ya29.ElqKBGN2Ri_Uz")
+      {path, headers, body} = FCM.request(notification, %{project: "myproject-b5ae1"})
 
       assert path == "/v1/projects/myproject-b5ae1/messages:send"
-
-      assert headers == [
-               {"authorization", "Bearer ya29.ElqKBGN2Ri_Uz"},
-               {"content-type", "application/json"}
-             ]
+      assert headers == [{"content-type", "application/json"}]
 
       assert JSON.decode!(IO.iodata_to_binary(body)) == %{
                "message" => %{
@@ -66,7 +61,7 @@ defmodule Columba.FCMTest do
       test "addresses a #{kind} target under its own message key" do
         notification = Notification.new({unquote(kind), "target-value"})
 
-        {_path, _headers, body} = FCM.request(notification, %{project: "p"}, "Bearer t")
+        {_path, _headers, body} = FCM.request(notification, %{project: "p"})
 
         assert JSON.decode!(IO.iodata_to_binary(body)) == %{
                  "message" => %{unquote(Atom.to_string(kind)) => "target-value"}
@@ -77,12 +72,20 @@ defmodule Columba.FCMTest do
     test "asks for validation alone when validate_only is set" do
       notification = %Notification{target: {:topic, "weather"}, validate_only: true}
 
-      {_path, _headers, body} = FCM.request(notification, %{project: "p"}, "Bearer t")
+      {_path, _headers, body} = FCM.request(notification, %{project: "p"})
 
       assert JSON.decode!(IO.iodata_to_binary(body)) == %{
                "validate_only" => true,
                "message" => %{"topic" => "weather"}
              }
+    end
+
+    test "raises for a notification without a target and leaves it out of the message" do
+      untargeted = %Notification{target: nil, message: %{"data" => %{"k" => "data-marker"}}}
+      error = assert_raise ArgumentError, fn -> FCM.request(untargeted, %{project: "p"}) end
+
+      assert Exception.message(error) ==
+               "expected a %Columba.FCM.Notification{} with a {kind, value} target"
     end
   end
 

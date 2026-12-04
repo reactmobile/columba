@@ -8,13 +8,13 @@ defmodule Columba.Service do
   @type request :: {path :: String.t(), headers(), body :: iodata()}
 
   @doc """
-  Builds the POST request that carries one notification.
+  Builds the POST request that carries one notification. The push adds the
+  pool's `authorization` header to it.
 
-  `authorization` is the pool's current `authorization` header value, or `nil`
-  on a connection that authenticates by certificate.
+  Raises `ArgumentError`, with a message that leaves the value out, for a
+  notification the service has no request for.
   """
-  @callback request(notification :: struct(), config :: map(), authorization :: String.t() | nil) ::
-              request()
+  @callback request(notification :: struct(), config :: map()) :: request()
 
   @doc """
   Reads a complete response as a receipt or an error.

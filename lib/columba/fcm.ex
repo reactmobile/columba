@@ -118,17 +118,16 @@ defmodule Columba.FCM do
   end
 
   @doc """
-  Builds the `messages:send` request for one notification.
+  Builds the `messages:send` request for one notification. The push adds the
+  `Bearer` access token header to it.
 
-  `config.project` is the Firebase project ID. `authorization` is the
-  `Bearer` access token header.
+  `config.project` is the Firebase project ID.
+
+  Raises `ArgumentError` for anything but a `Columba.FCM.Notification` with
+  a `{kind, value}` target.
   """
   @impl Columba.Service
-  def request(
-        %Notification{target: {kind, value}} = notification,
-        %{project: project},
-        authorization
-      ) do
+  def request(%Notification{target: {kind, value}} = notification, %{project: project}) do
     path = "/v1/projects/" <> project <> "/messages:send"
     key = Atom.to_string(kind)
     message = Map.put(notification.message, key, value)
@@ -138,9 +137,12 @@ defmodule Columba.FCM do
       |> put_validate_only(notification.validate_only)
       |> JSON.encode_to_iodata!()
 
-    headers = [{"authorization", authorization}, {"content-type", "application/json"}]
+    {path, [{"content-type", "application/json"}], body}
+  end
 
-    {path, headers, body}
+  def request(_other, _config) do
+    # A `function_clause` error prints its arguments in the crash report.
+    raise ArgumentError, "expected a %Columba.FCM.Notification{} with a {kind, value} target"
   end
 
   @doc """

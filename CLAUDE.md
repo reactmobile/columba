@@ -29,7 +29,7 @@ Internal modules are `@moduledoc false`. Their roles:
 | `Columba.Connection` | `:gen_statem` over one Mint HTTP/2 socket |
 | `Columba.Router` | picks a connection from the registry entries |
 | `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
-| `Columba.Service` | behaviour (`request/3`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement |
+| `Columba.Service` | behaviour (`request/2`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement |
 | `Columba.Options` | tuning schema shared by both services, and the pool config they build |
 | `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial` | pure functions |
 
@@ -65,6 +65,12 @@ Internal modules are `@moduledoc false`. Their roles:
     connection posts it;
   - the authorization in the answer of the source task, which also reduces
     any other answer to `{:error, reason}` or `:bad_return`.
+
+  A `function_clause` error carries its arguments into the crash report and
+  into the `detail` of the `:exit` error `push_many/3` returns.
+  `Service.request/2` takes no authorization and ends in a clause that
+  raises `ArgumentError` with a fixed message. `Columba.post/3` adds the
+  header to the built request.
 - **Vendor texts are the source of the tables.** `Columba.APNS.response/3` and
   `Columba.FCM.response/3` name the pages their reasons and waits come from.
   Read the page before changing a row.

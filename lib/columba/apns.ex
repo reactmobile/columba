@@ -143,13 +143,13 @@ defmodule Columba.APNS do
   end
 
   @doc """
-  Builds the request for one notification.
+  Builds the request for one notification. On a token connection the push
+  adds the `bearer` provider token header to it.
 
-  `authorization` is the `bearer` provider token header on a token connection
-  and `nil` on a certificate connection.
+  Raises `ArgumentError` for anything but a `Columba.APNS.Notification`.
   """
   @impl Columba.Service
-  def request(%Notification{} = notification, _config, authorization) do
+  def request(%Notification{} = notification, _config) do
     path = "/3/device/" <> notification.device_token
     body = JSON.encode_to_iodata!(notification.payload)
     push_type = Atom.to_string(notification.push_type)
@@ -158,7 +158,6 @@ defmodule Columba.APNS do
 
     headers =
       [
-        {"authorization", authorization},
         {"apns-id", notification.id},
         {"apns-push-type", push_type},
         {"apns-expiration", expiration},
@@ -169,6 +168,11 @@ defmodule Columba.APNS do
       |> Enum.reject(&match?({_name, nil}, &1))
 
     {path, headers, body}
+  end
+
+  def request(_other, _config) do
+    # A `function_clause` error prints its arguments in the crash report.
+    raise ArgumentError, "expected a %Columba.APNS.Notification{}"
   end
 
   @doc """

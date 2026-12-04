@@ -256,15 +256,19 @@ defmodule Columba do
 
   defp post(connection, push, authorization) do
     %{service: service, service_config: service_config} = push.static
-    request = service.request(push.notification, service_config, authorization)
+    {path, headers, body} = service.request(push.notification, service_config)
+    authorized = authorize(headers, authorization)
     now = System.monotonic_time(:millisecond)
     send_by = min(now + push.attempt_timeout, push.deadline)
     reply_by = reply_by(push.delivery, send_by, push.deadline)
 
     connection
-    |> Connection.request(request, send_by, reply_by)
+    |> Connection.request({path, authorized, body}, send_by, reply_by)
     |> conclude(%{push | tried: [connection | push.tried]})
   end
+
+  defp authorize(headers, nil), do: headers
+  defp authorize(headers, authorization), do: [{"authorization", authorization} | headers]
 
   defp reply_by(:at_most_once, _send_by, deadline), do: deadline
   defp reply_by(:at_least_once, send_by, _deadline), do: send_by

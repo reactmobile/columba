@@ -493,6 +493,23 @@ defmodule ColumbaTest do
       assert Task.await(push) == {:ok, %Receipt{id: "id-1"}}
     end
 
+    test "shows nothing of the authorization or of a notification it has no request for",
+         context do
+      %{authorized: pool, source: source} = context
+      send(source, {:answer, {:ok, "bearer header-marker", 60_000}})
+      foreign = fcm_notification()
+
+      {results, log} = with_log(fn -> Columba.push_many(pool, [foreign]) end)
+
+      assert [{:error, %Error{class: :unconfirmed, reason: :exit} = error}] = results
+      returned = inspect(error, limit: :infinity, printable_limit: :infinity)
+      refute returned =~ "header-marker"
+      refute returned =~ "FCM Message"
+      assert log =~ "terminating"
+      refute log =~ "header-marker"
+      refute log =~ "FCM Message"
+    end
+
     test "waits for the first authorization before posting", context do
       %{authorized: pool, source: source} = context
       push = Task.async(fn -> Columba.push(pool, notification()) end)
