@@ -41,6 +41,8 @@ defmodule Columba.APNSTest do
     {503, "Shutdown", :shutdown, :unavailable}
   ]
 
+  defp lacking(notification, field), do: Map.delete(notification, field)
+
   describe "response/3" do
     test "a 200 carries the apns-id as the receipt id" do
       headers = [{"apns-id", "eabeae54-14a8-11e5-b60b-1697f925ec7b"}]
@@ -244,6 +246,24 @@ defmodule Columba.APNSTest do
         malformed = Map.put(valid, unquote(field), unquote(Macro.escape(value)))
 
         assert APNS.request(malformed, %{}) == {:error, unquote(field)}
+      end
+    end
+
+    for field <- [
+          :device_token,
+          :push_type,
+          :id,
+          :topic,
+          :collapse_id,
+          :expiration,
+          :priority,
+          :payload
+        ] do
+      test "names the #{field} field for a notification without it" do
+        whole = %Notification{device_token: @device_token, topic: "com.example.MyApp"}
+        partial = lacking(whole, unquote(field))
+
+        assert APNS.request(partial, %{}) == {:error, unquote(field)}
       end
     end
 

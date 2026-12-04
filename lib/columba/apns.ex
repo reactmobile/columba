@@ -166,52 +166,62 @@ defmodule Columba.APNS do
 
   The device token is percent-encoded into the path.
 
-  Answers `{:error, field}` for a field of another type than
-  `t:Columba.APNS.Notification.t/0` gives it, and for a payload without a
-  JSON encoding.
+  Answers `{:error, field}` for:
 
-  A header field with a NUL, LF or CR in it, or with a space or tab at
-  either end, answers the same. RFC 9113 section 8.2.1 excludes them from
-  a field value.
+    * a field the struct lacks
+    * a `device_token` that is no binary
+    * a `payload` that is no map, or has no JSON encoding
+    * a `push_type` that is no atom
+    * an `id`, `topic` or `collapse_id` that is neither `nil` nor a string
+    * an `expiration` or `priority` that is neither `nil` nor an integer
+    * a header field with a NUL, LF or CR in it, or with a space or tab at
+      either end, which RFC 9113 section 8.2.1 excludes from a field value
+
+  A field of the right type goes to APNs as given, and APNs answers for
+  it.
 
   Answers `{:error, nil}` for a term that is no `Columba.APNS.Notification`.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, _config) do
-    notification
-    |> Map.take(@checked)
-    |> Enum.find(&invalid?/1)
+    @checked
+    |> Enum.find(&invalid?(notification, &1))
     |> build(notification)
   end
 
   def request(_other, _config), do: {:error, nil}
 
-  defp invalid?({:device_token, value}), do: not is_binary(value)
-  defp invalid?({:payload, value}), do: not is_map(value)
+  defp invalid?(notification, field) when not is_map_key(notification, field), do: true
+  defp invalid?(%{device_token: value}, :device_token), do: not is_binary(value)
+  defp invalid?(%{payload: value}, :payload), do: not is_map(value)
 
-  defp invalid?({:push_type, value}) when is_atom(value) do
+  defp invalid?(%{push_type: value}, :push_type) when is_atom(value) do
     text = Atom.to_string(value)
 
     not FieldValue.valid?(text)
   end
 
-  defp invalid?({:push_type, _other}), do: true
+  defp invalid?(_notification, :push_type), do: true
 
-  defp invalid?({field, value}) when field in [:id, :topic, :collapse_id] do
+  defp invalid?(notification, field) when field in [:id, :topic, :collapse_id] do
+    value = Map.fetch!(notification, field)
+
     not (is_nil(value) or FieldValue.valid?(value))
   end
 
-  defp invalid?({field, value}) when field in [:expiration, :priority] do
+  defp invalid?(notification, field) when field in [:expiration, :priority] do
+    value = Map.fetch!(notification, field)
+
     not (is_nil(value) or is_integer(value))
   end
-
-  defp build({field, _value}, _notification), do: {:error, field}
 
   defp build(nil, notification) do
     notification.payload
     |> Service.encode()
     |> assemble(notification)
   end
+
+  defp build(field, _notification), do: {:error, field}
 
   defp assemble(:error, _notification), do: {:error, :payload}
 

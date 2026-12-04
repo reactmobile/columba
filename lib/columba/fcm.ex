@@ -128,31 +128,36 @@ defmodule Columba.FCM do
 
   `config.project` is the Firebase project ID, percent-encoded into the path.
 
-  Answers `{:error, field}` for a field of another type than
-  `t:Columba.FCM.Notification.t/0` gives it, and `{:error, :message}` for a
-  message without a JSON encoding.
+  Answers `{:error, field}` for:
+
+    * a field the struct lacks
+    * a `target` that is no `{atom, string}` pair
+    * a `message` that is no map, or has no JSON encoding
+    * a `validate_only` that is no boolean
+
+  A field of the right type goes to FCM as given, and FCM answers for
+  it.
 
   Answers `{:error, nil}` for a term that is no `Columba.FCM.Notification`.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, %{project: project}) do
-    notification
-    |> Map.take(@checked)
-    |> Enum.find(&mistyped?/1)
+    @checked
+    |> Enum.find(&invalid?(notification, &1))
     |> build(notification, project)
   end
 
   def request(_other, _config), do: {:error, nil}
 
-  defp mistyped?({:target, {kind, value}}) when is_atom(kind) and is_binary(value) do
+  defp invalid?(notification, field) when not is_map_key(notification, field), do: true
+
+  defp invalid?(%{target: {kind, value}}, :target) when is_atom(kind) and is_binary(value) do
     not String.valid?(value)
   end
 
-  defp mistyped?({:target, _other}), do: true
-  defp mistyped?({:message, value}), do: not is_map(value)
-  defp mistyped?({:validate_only, value}), do: not is_boolean(value)
-
-  defp build({field, _value}, _notification, _project), do: {:error, field}
+  defp invalid?(_notification, :target), do: true
+  defp invalid?(%{message: value}, :message), do: not is_map(value)
+  defp invalid?(%{validate_only: value}, :validate_only), do: not is_boolean(value)
 
   defp build(nil, %Notification{target: {kind, value}} = notification, project) do
     key = Atom.to_string(kind)
@@ -163,6 +168,8 @@ defmodule Columba.FCM do
     |> Service.encode()
     |> assemble(project)
   end
+
+  defp build(field, _notification, _project), do: {:error, field}
 
   defp assemble(:error, _project), do: {:error, :message}
 

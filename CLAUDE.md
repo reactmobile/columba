@@ -82,10 +82,12 @@ Internal modules are `@moduledoc false`. Their roles:
   keep the `apns-*` header values of the connection's first request and
   the response header values the server marked for indexing.
 - **A notification makes a request or a `:rejected` result.**
-  `Service.request/2` is total: it answers `{:error, field}` for a field of
-  another type, for a body `Service.encode/1` has no JSON for, and for any
-  other term. `Columba.deliver/2` builds the request once, before the first
-  round, and returns `:invalid_notification` with zero attempts.
+  `Service.request/2` is total: it answers `{:error, field}` for a field the
+  struct lacks, for a value of another type than the request takes, for a
+  body `Service.encode/1` has no JSON for, and for any other term. A value
+  of the right type goes to the service as given. `Columba.deliver/2` builds
+  the request once, before the first round, and returns
+  `:invalid_notification` with zero attempts.
 - **Field values follow RFC 9113 section 8.2.1.** Mint sends a request's
   field values unchecked. Text from a caller or a credential source passes
   `Columba.FieldValue.valid?/1` before it becomes a header value, and the
@@ -147,6 +149,10 @@ Internal modules are `@moduledoc false`. Their roles:
   `:transport_opts` are `type: :any`. The service module validates the
   first and `Columba.Options.validate!/2` the second, and both raise
   `ArgumentError` with a fixed message.
+- A `%Notification{}` pattern matches a struct that lacks a key, and the
+  type checker reads the pattern as a map with every key. `lacking/2` in
+  `apns_test.exs` and `fcm_test.exs` deletes the key inside a function,
+  where the checker infers a plain map.
 - `:public_key.pkix_test_data/1` needs `digest: :sha256`.
 - `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
   and a key file with its decoded entries. `Columba.Dial.reason/1` reports

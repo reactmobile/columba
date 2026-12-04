@@ -31,6 +31,8 @@ defmodule Columba.FCMTest do
     })
   end
 
+  defp lacking(notification, field), do: Map.delete(notification, field)
+
   describe "request/2" do
     test "builds the documented send request" do
       notification =
@@ -108,6 +110,15 @@ defmodule Columba.FCMTest do
         malformed = Map.put(valid, unquote(field), unquote(Macro.escape(value)))
 
         assert FCM.request(malformed, %{project: "p"}) == {:error, unquote(field)}
+      end
+    end
+
+    for field <- [:target, :message, :validate_only] do
+      test "names the #{field} field for a notification without it" do
+        whole = Notification.new({:topic, "weather"})
+        partial = lacking(whole, unquote(field))
+
+        assert FCM.request(partial, %{project: "p"}) == {:error, unquote(field)}
       end
     end
   end
