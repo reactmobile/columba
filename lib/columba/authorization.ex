@@ -131,7 +131,7 @@ defmodule Columba.Authorization do
     published = {authorization, refresh_at, expire_at}
     :ok = Registry.put_meta(data.config.registry, :authorization, published)
     emit(data, :refresh, %{duration: since(data.fetched_at)}, %{lifetime: lifetime})
-    Enum.each(data.waiters, &reply(&1, {:ok, authorization}))
+    Enum.each(data.waiters, &reply(&1, {:ok, sealed}))
     answered = for alias <- data.waiters, do: {{:timeout, {:await, alias}}, :cancel}
     timers = timers(refresh_at, expire_at)
     data = %{data | fetch: nil, failure: nil, waiters: MapSet.new(), failures: 0}
@@ -170,7 +170,7 @@ defmodule Columba.Authorization do
   def handle_event(:cast, {:await, alias, deadline}, _state, data) do
     case current(data.config.registry) do
       {:ok, authorization} ->
-        reply(alias, {:ok, authorization})
+        reply(alias, {:ok, fn -> authorization end})
 
         :keep_state_and_data
 
@@ -215,7 +215,7 @@ defmodule Columba.Authorization do
     wait = max(deadline - now, 0) + @reply_grace_ms
 
     receive do
-      {^alias, reply} -> reply
+      {^alias, reply} -> unsealed(reply)
       {:DOWN, ^alias, :process, _pid, _reason} -> {:error, :down}
     after
       wait -> abandoned(alias)
@@ -226,11 +226,16 @@ defmodule Columba.Authorization do
     Process.demonitor(alias, [:flush])
 
     receive do
-      {^alias, reply} -> reply
+      {^alias, reply} -> unsealed(reply)
     after
       0 -> {:error, {:deadline, nil}}
     end
   end
+
+  # A crash report of a waiting caller prints its message queue, and a
+  # function prints without the authorization it closes over.
+  defp unsealed({:ok, sealed}), do: {:ok, sealed.()}
+  defp unsealed({:error, _failure} = error), do: error
 
   defp failed(data, failure) do
     failures = data.failures + 1

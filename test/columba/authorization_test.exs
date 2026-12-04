@@ -60,6 +60,13 @@ defmodule Columba.AuthorizationTest do
     MapSet.size(data.waiters) > 0
   end
 
+  defp mailbox(pid) do
+    wait_until(fn -> Process.info(pid, :message_queue_len) != {:message_queue_len, 0} end)
+    {:messages, messages} = Process.info(pid, :messages)
+
+    inspect(messages, limit: :infinity, printable_limit: :infinity)
+  end
+
   defp queued?(authorization) do
     {:message_queue_len, queued} = Process.info(authorization, :message_queue_len)
 
@@ -148,6 +155,40 @@ defmodule Columba.AuthorizationTest do
     send(task, {:answer, {:ok, "bearer first", 60_000}})
 
     assert Task.await(waiting) == {:ok, "bearer first"}
+  end
+
+  test "fetch/2 receives the first authorization inside a function", context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+    task = next_source()
+    waiting = Task.async(fn -> Authorization.fetch(registry, from_now(5_000)) end)
+    wait_until(fn -> waiting?(started) end)
+    true = :erlang.suspend_process(waiting.pid)
+
+    send(task, {:answer, {:ok, "bearer header-marker", 60_000}})
+    shown = mailbox(waiting.pid)
+    true = :erlang.resume_process(waiting.pid)
+
+    refute shown =~ "header-marker"
+    assert Task.await(waiting) == {:ok, "bearer header-marker"}
+  end
+
+  test "fetch/2 receives a published authorization inside a function", context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+    _unanswered = next_source()
+    :ok = :sys.suspend(started)
+    fetch = Task.async(fn -> Authorization.fetch(registry, from_now(5_000)) end)
+    wait_until(fn -> queued?(started) end)
+    true = :erlang.suspend_process(fetch.pid)
+    later = from_now(60_000)
+    :ok = Registry.put_meta(registry, :authorization, {"bearer header-marker", later, later})
+    :ok = :sys.resume(started)
+    shown = mailbox(fetch.pid)
+    true = :erlang.resume_process(fetch.pid)
+
+    refute shown =~ "header-marker"
+    assert Task.await(fetch) == {:ok, "bearer header-marker"}
   end
 
   test "fetch/2 answers every waiting caller", %{registry: registry, config: config} do

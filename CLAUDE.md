@@ -58,14 +58,16 @@ Internal modules are `@moduledoc false`. Their roles:
   authorization header, device token or notification body into an error
   message, a telemetry event or a log line. Supervisor and crash reports
   print child specs, process state, event queues and the arguments a task
-  started with, and a function prints without what it closes over. Four
+  started with, and a function prints without what it closes over. Five
   values cross as zero-arity functions:
   - each notification handed to a `push_many/3` task;
   - the socket options in the pool config, called by the dial task;
   - the request in the cast of `Connection.request/4`, called when the
     connection posts it;
   - the authorization in the answer of the source task, which also reduces
-    any other answer to `{:error, reason}` or `:bad_return`.
+    any other answer to `{:error, reason}` or `:bad_return`;
+  - the authorization in the reply to a caller waiting in
+    `Authorization.fetch/2`.
 
   A push that crashes carries the terms it crashed on into its task's crash
   report, the `[:columba, :push, :exception]` event and the `detail` of the
