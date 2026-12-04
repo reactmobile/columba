@@ -13,7 +13,8 @@ The rules in `/home/tory/work/CLAUDE.md` and
 - **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's live branch
   runs Elixir 1.18.3 on OTP 26, and the suite passes there once `elixir:`
   admits it.
-- **Branch:** no remote. Work on topic branches. `mvp/apns-fcm` has the MVP.
+- **Branch:** remote `reactmobile/columba` (private). `mvp/apns-fcm` holds
+  the MVP and is the default branch. Topic branches open PRs against it.
 - **Gate:** `mix verify` (test env), then `mix docs` (dev env) with zero
   warnings. A public `@spec` names public types only, and docs link only
   modules that have a `@moduledoc`.
