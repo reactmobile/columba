@@ -82,6 +82,10 @@ defmodule Columba.Connection do
   A connection lost with the request queued answers `:not_sent`. A connection
   lost with the request in flight answers `:unconfirmed`.
 
+  A connection process that exits while the caller waits answers
+  `{:error, :unconfirmed, {:connection_down, reason}}`. One that had exited
+  before the request answers `{:error, :not_sent, {:connection_down, :noproc}}`.
+
   After GOAWAY the connection finishes the streams the server accepted. It
   answers `:not_sent` for the streams the server left unprocessed, for queued
   requests and for requests arriving meanwhile.
@@ -137,6 +141,11 @@ defmodule Columba.Connection do
     receive do
       {^alias, reply} ->
         reply
+
+      # A monitor answers `:noproc` for a process that had exited before it,
+      # so the cast reached no connection.
+      {:DOWN, ^alias, :process, _pid, :noproc} ->
+        {:error, :not_sent, {:connection_down, :noproc}}
 
       {:DOWN, ^alias, :process, _pid, reason} ->
         {:error, :unconfirmed, {:connection_down, reason}}

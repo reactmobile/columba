@@ -193,6 +193,7 @@ does next:
 | `:stream_error` | `:unconfirmed` | The server reset the stream after the request went out. |
 | `:drain_timeout` | `:unconfirmed` | The request was in flight when a draining connection closed at `:drain_timeout`. |
 | `:connection_down`, `:unresponsive` | `:unconfirmed` | The connection process exited, or gave no answer by the deadline. |
+| `:connection_down` | `:unavailable` | The connection process had exited before the request reached it. |
 | `:max_header_list_size_exceeded`, `:exceeds_window_size` | `:rejected` | The request is larger than the server's HTTP/2 settings admit. |
 | `:invalid_header` | `:rejected` | A notification field sent as a header is no string. `detail` is `{:invalid_header, name}` with the header's name. |
 | `:exit` | `:unconfirmed` | A `push_many/3` task exited. `detail` is what it exited with. |

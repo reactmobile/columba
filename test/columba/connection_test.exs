@@ -268,6 +268,15 @@ defmodule Columba.ConnectionTest do
       assert Task.await(call) == {:error, :unconfirmed, {:connection_down, :killed}}
     end
 
+    test "answers not_sent when the connection had exited before the request", context do
+      connection = start_connection(context)
+      :ok = stop_supervised!({Connection, 1})
+      deadline = from_now(1_000)
+
+      assert Connection.request(connection, {"/3/device/aa", [], "{}"}, deadline, deadline) ==
+               {:error, :not_sent, {:connection_down, :noproc}}
+    end
+
     test "answers unconfirmed one grace period after reply_by when no reply comes", context do
       connection = start_connection(context)
       _peer = ScriptedServer.accept(context.listener)
