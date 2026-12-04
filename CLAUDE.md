@@ -167,6 +167,9 @@ Internal modules are `@moduledoc false`. Their roles:
   same decode on the `{:certificate, …}` options and on `:transport_opts`
   at pool start. `:ssl` logs the crash report of its own process for a
   crash during the handshake, such as PEM text under a `:certs_keys` cert.
+- `:ssl` reads the last of several `:key` entries.
+  `Columba.Dial.keys_decode?/1` checks every entry, and a pool with one
+  undecodable `:key` entry among them is refused at start.
 - HPAX raises for a header name or value that is no string, inside the
   process that calls `Mint.HTTP2.request/5`. `Connection.request/4` checks
   both in the caller and answers `:rejected`.

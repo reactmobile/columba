@@ -88,6 +88,13 @@ defmodule Columba.DialTest do
       refute Dial.keys_decode?(nodelay: true, certs_keys: pairs, verify: :verify_peer)
     end
 
+    test "is false for such a key before or after a :key entry that decodes", context do
+      %{sec1: sec1} = context
+
+      refute Dial.keys_decode?(key: {:RSAPrivateKey, sec1}, key: {:ECPrivateKey, sec1})
+      refute Dial.keys_decode?(key: {:ECPrivateKey, sec1}, key: {:RSAPrivateKey, sec1})
+    end
+
     test "is true for a key in another form" do
       assert Dial.keys_decode?(key: %{algorithm: :ecdsa, engine: make_ref(), key_id: "id"})
       assert Dial.keys_decode?(key: "-----BEGIN PRIVATE KEY-----")
