@@ -53,6 +53,18 @@ defmodule Columba.AuthorizationTest do
     match?([{pid, _value}] when pid != crashed, Registry.lookup(registry, :authorization))
   end
 
+  defp waiting?(authorization) do
+    {_state, data} = :sys.get_state(authorization)
+
+    MapSet.size(data.waiters) > 0
+  end
+
+  defp queued?(authorization) do
+    {:message_queue_len, queued} = Process.info(authorization, :message_queue_len)
+
+    queued > 0
+  end
+
   test "publishes the source's authorization for lock-free reads", context do
     %{registry: registry, config: config} = context
     start_supervised!({Authorization, config})
@@ -243,6 +255,59 @@ defmodule Columba.AuthorizationTest do
 
   test "fetch/2 returns the down error when no authorization process runs", context do
     assert Authorization.fetch(context.registry, from_now(50)) == {:error, :down}
+  end
+
+  test "fetch/2 returns the down error when the process exits under a waiting caller",
+       context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+    _unanswered = next_source()
+    fetch = Task.async(fn -> Authorization.fetch(registry, from_now(5_000)) end)
+    wait_until(fn -> waiting?(started) end)
+
+    Process.exit(started, :kill)
+
+    assert Task.await(fetch) == {:error, :down}
+  end
+
+  test "fetch/2 stops waiting one second after the deadline of a process that gives no answer",
+       context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+    _unanswered = next_source()
+    :ok = :sys.suspend(started)
+    asked_at = System.monotonic_time(:millisecond)
+
+    assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, nil}}
+
+    waited = System.monotonic_time(:millisecond) - asked_at
+    assert waited >= 1_050
+    assert waited < 2_000
+    :ok = :sys.resume(started)
+  end
+
+  test "fetch/2 answers a caller whose request arrives after the authorization", context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+    _unanswered = next_source()
+    :ok = :sys.suspend(started)
+    fetch = Task.async(fn -> Authorization.fetch(registry, from_now(5_000)) end)
+    wait_until(fn -> queued?(started) end)
+    later = from_now(60_000)
+    :ok = Registry.put_meta(registry, :authorization, {"bearer first", later, later})
+    :ok = :sys.resume(started)
+
+    assert Task.await(fetch) == {:ok, "bearer first"}
+  end
+
+  test "ignores a message it has no use for", context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+    send(started, :stray)
+    answer({:ok, "bearer first", 60_000})
+
+    wait_until(fn -> published(registry) == {:ok, "bearer first"} end)
+    assert authorization(registry) == started
   end
 
   test "asks the source again after five sixths of the lifetime", context do

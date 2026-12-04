@@ -716,6 +716,21 @@ defmodule ColumbaTest do
     end
   end
 
+  describe "push/3 to a pool whose authorization process is absent" do
+    setup context do
+      pool = Module.concat(context.module, "Unauthorized" <> Atom.to_string(context.test))
+      static = %{service: Columba.APNS, service_config: %{}, authorized?: true}
+      start_supervised!({Registry, keys: :unique, name: pool, meta: [pool: static]})
+
+      %{unauthorized: pool}
+    end
+
+    test "returns unavailable at the timeout", %{unauthorized: pool} do
+      assert Columba.push(pool, notification(), timeout: 100) ==
+               {:error, %Error{class: :unavailable, reason: :no_authorization}}
+    end
+  end
+
   describe "push_many/3 through a service that raises" do
     setup context do
       listener = ScriptedServer.listen()
