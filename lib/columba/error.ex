@@ -24,6 +24,10 @@ defmodule Columba.Error do
   With `:no_authorization`, `detail` is what the pool's credential source
   last failed with, or `nil` when the source is still running.
 
+  A source that crashed is `{:exit, names}`. `names` are the tags, the
+  exception module and the first stack frame of what it crashed with,
+  with every other value left out.
+
   `retry_after_ms` is the wait before another attempt: an FCM response's
   `retry-after` header, or the wait the service's documentation gives for
   the error.

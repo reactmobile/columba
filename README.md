@@ -193,7 +193,7 @@ does next:
 | `:connection_lost` | `:unavailable` | The connection closed with the request queued. `detail` is `{:connection_lost, cause}`. |
 | `:connection_lost` | `:unconfirmed` | The connection closed with the request in flight. |
 | `:no_connection` | `:unavailable` | The pool has no connection registered. |
-| `:no_authorization` | `:unavailable` | The credential source produced no authorization within the budget. `detail` is its last failure. |
+| `:no_authorization` | `:unavailable` | The credential source produced no authorization within the budget. `detail` is its last failure. A source that crashed is `{:exit, names}`, with the values of what it crashed with left out. |
 | `:goaway` | `:unavailable` | The server's GOAWAY left the request unprocessed. |
 | `:draining`, `:recycling` | `:unavailable` | The connection was closing and handed the request back unsent. |
 | `:refused_stream` | `:unavailable` | The server refused the stream before processing it. |

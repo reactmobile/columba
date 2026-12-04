@@ -4,6 +4,7 @@ defmodule Columba.Authorization do
   @behaviour :gen_statem
 
   alias Columba.Backoff
+  alias Columba.Crash
   alias Columba.FieldValue
 
   @reply_grace_ms 1_000
@@ -46,7 +47,8 @@ defmodule Columba.Authorization do
   `{:error, {:deadline, failure}}` carries what the source last failed with:
 
     * `reason` from an `{:error, reason}` answer
-    * `{:exit, reason}` for a source that crashed
+    * `{:exit, names}` for a source that crashed, with the tags, the
+      exception module and the first stack frame of what it crashed with
     * `:source_timeout` for a source stopped at `source_timeout`
     * `:bad_return` for any other answer
     * `nil` while no run has failed since the last authorization
@@ -149,7 +151,9 @@ defmodule Columba.Authorization do
         :fetching,
         %{fetch: %Task{ref: ref}} = data
       ) do
-    failed(data, {:exit, reason})
+    failure = Crash.names(:exit, reason, [])
+
+    failed(data, failure)
   end
 
   def handle_event({:timeout, :refresh}, :refresh, :current, data) do

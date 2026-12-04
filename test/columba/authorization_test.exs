@@ -188,15 +188,37 @@ defmodule Columba.AuthorizationTest do
     assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, refusal}}
   end
 
-  test "fetch/2 reports a crashed source as an exit", %{registry: registry, config: config} do
+  test "fetch/2 reports a crashed source by the names in its exit", context do
+    %{registry: registry, config: config} = context
     start_supervised!({Authorization, config})
     task = next_source()
 
     send(task, :crash)
     _unanswered = next_source()
 
-    assert {:error, {:deadline, {:exit, {%RuntimeError{message: "the source crashed"}, _stack}}}} =
-             Authorization.fetch(registry, from_now(50))
+    assert {:error, {:deadline, {:exit, names}}} = Authorization.fetch(registry, from_now(50))
+    assert {RuntimeError, {Columba.AuthorizationTest, _function, _arity}} = names
+  end
+
+  test "keeps what a source crashed with out of its state and events", context do
+    %{registry: registry, config: config} = context
+    events = [[:columba, :authorization, :error]]
+    telemetry = :telemetry_test.attach_event_handlers(self(), events)
+    on_exit(fn -> :telemetry.detach(telemetry) end)
+    authorization = start_supervised!({Authorization, config})
+    task = next_source()
+
+    send(task, :crash)
+
+    assert_receive {[:columba, :authorization, :error], ^telemetry, _measurements,
+                    %{pool: ^registry, reason: reason}},
+                   1_000
+
+    backing_off = :sys.get_state(authorization)
+    shown = inspect({reason, backing_off}, limit: :infinity, printable_limit: :infinity)
+
+    assert {:exit, {RuntimeError, {Columba.AuthorizationTest, _function, _arity}}} = reason
+    refute shown =~ "the source crashed"
   end
 
   test "fetch/2 reports a stopped source as a source timeout", context do
