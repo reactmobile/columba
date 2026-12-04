@@ -92,7 +92,8 @@ Internal modules are `@moduledoc false`. Their roles:
 - **Field values follow RFC 9113 section 8.2.1.** Mint sends a request's
   field values unchecked. Text from a caller or a credential source passes
   `Columba.FieldValue.valid?/1` before it becomes a header value, and the
-  path segments are percent-encoded.
+  path segments are percent-encoded. A service account's `token_uri`
+  passes `URI.new/1` at pool start.
 - **Vendor texts are the source of the tables.** `Columba.APNS.response/3` and
   `Columba.FCM.response/3` name the pages their reasons and waits come from.
   Read the page before changing a row.

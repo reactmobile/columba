@@ -31,7 +31,7 @@ defmodule Columba.FCM.ServiceAccount do
     with {:ok, key} <- JWS.key(pem),
          true <- JWS.signs?(key, "RS256") do
       token_uri
-      |> URI.parse()
+      |> URI.new()
       |> located()
     else
       _unfit ->
@@ -138,12 +138,12 @@ defmodule Columba.FCM.ServiceAccount do
 
   def token_response(status, body), do: {:error, {:token_endpoint, status, body}}
 
-  defp located(%URI{scheme: scheme, host: host})
+  defp located({:ok, %URI{scheme: scheme, host: host}})
        when scheme in ["https", "http"] and is_binary(host) and host != "" do
     :ok
   end
 
-  defp located(_uri), do: {:error, "expected token_uri to be an http or https URI"}
+  defp located(_other), do: {:error, "expected token_uri to be an http or https URI"}
 
   # `:ssl.connect/4` exits with the terms its process crashed on, and they
   # can include bytes of a key among the socket options.

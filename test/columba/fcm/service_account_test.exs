@@ -103,9 +103,11 @@ defmodule Columba.FCM.ServiceAccountTest do
     for token_uri <- [
           "oauth2.googleapis.com/token",
           "ftp://oauth2.googleapis.com/token",
-          "https:///token"
+          "https:///token",
+          "https://oauth2.googleapis.com/to\r\nken",
+          "https://oauth2.googleapis.com/to ken"
         ] do
-      test "refuses the token URI #{token_uri}", %{account: account} do
+      test "refuses the token URI #{inspect(token_uri)}", %{account: account} do
         assert {:error, message} =
                  ServiceAccount.validate(%{account | "token_uri" => unquote(token_uri)})
 
