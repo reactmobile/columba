@@ -2,6 +2,7 @@ defmodule Columba.AuthorizationTest do
   use ExUnit.Case, async: true
 
   import Columba.Eventually
+  import ExUnit.CaptureLog
 
   alias Columba.Authorization
 
@@ -219,6 +220,20 @@ defmodule Columba.AuthorizationTest do
 
     assert {:exit, {RuntimeError, {Columba.AuthorizationTest, _function, _arity}}} = reason
     refute shown =~ "the source crashed"
+  end
+
+  test "leaves the crash report of a source to its task", %{config: config} do
+    log =
+      capture_log(fn ->
+        start_supervised!({Authorization, config})
+        task = next_source()
+        monitor = Process.monitor(task)
+        send(task, :crash)
+
+        assert_receive {:DOWN, ^monitor, :process, ^task, _reason}, 1_000
+      end)
+
+    assert log =~ "the source crashed"
   end
 
   test "fetch/2 reports a stopped source as a source timeout", context do

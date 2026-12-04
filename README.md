@@ -291,6 +291,26 @@ contents. A pool's child spec, the state of its processes and their message
 queues show no private key, authorization header, device token or
 notification body.
 
+A connection's state includes Mint's header compression tables. They keep
+the `apns-id`, `apns-push-type`, `apns-expiration`, `apns-priority`,
+`apns-topic` and `apns-collapse-id` values of the connection's first
+request, and the response header values the server marked for indexing.
+
+A dial that crashes is reported as `{kind, names}`: the tags, the exception
+module, the first stack frame and the call in what it crashed with. The
+dial of a service account's token exchange is reported the same way. A
+credential source that crashes is reported as `{:exit, names}`, and its
+task logs a crash report with the terms the source crashed on.
+
+`:ssl` receives `:transport_opts` and the options of
+`{:certificate, ssl_options}` as given, and logs the crash reports of its
+own processes.
+
+An `:authentication` or `:transport_opts` value refused at start raises
+`ArgumentError` with a message that names the option and leaves the value
+out. Any other option error is a `NimbleOptions.ValidationError` that
+carries the refused value.
+
 ## Telemetry
 
 `Columba.Telemetry` documents every event:

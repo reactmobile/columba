@@ -54,11 +54,12 @@ Internal modules are `@moduledoc false`. Their roles:
   refresh_at, expire_at}`, which a restarted `Authorization` resumes: APNs
   reports an error for a second provider token on one connection within 20
   minutes.
-- **Secrets stay out of inspected terms.** Error messages, telemetry and log
-  lines carry no key, token or raw credential-source answer. Supervisor and
-  crash reports print child specs, process state, event queues and the
-  arguments a task started with, and a function prints without what it
-  closes over. Four values cross as zero-arity functions:
+- **Secrets stay out of inspected terms.** Columba writes no key,
+  authorization header, device token or notification body into an error
+  message, a telemetry event or a log line. Supervisor and crash reports
+  print child specs, process state, event queues and the arguments a task
+  started with, and a function prints without what it closes over. Four
+  values cross as zero-arity functions:
   - each notification handed to a `push_many/3` task;
   - the socket options in the pool config, called by the dial task;
   - the request in the cast of `Connection.request/4`, called when the
@@ -70,6 +71,16 @@ Internal modules are `@moduledoc false`. Their roles:
   into the `detail` of the `:exit` error `push_many/3` returns.
   `Service.request/2` takes no authorization, and `Columba.post/3` adds the
   header to the built request.
+
+  A crash reaches state, events and errors through `Columba.Crash.names/3`.
+  The dial task and the token exchange catch a crash of `connect`, and
+  `Columba.Authorization` reduces the exit of a source task. The source
+  task's own crash report prints what the source crashed with. A source's
+  `{:error, reason}` passes through as the source wrote it.
+
+  Mint's header compression tables are part of a connection's state. They
+  keep the `apns-*` header values of the connection's first request and
+  the response header values the server marked for indexing.
 - **A notification makes a request or a `:rejected` result.**
   `Service.request/2` is total: it answers `{:error, field}` for a field of
   another type, for a body `Service.encode/1` has no JSON for, and for any
@@ -139,13 +150,15 @@ Internal modules are `@moduledoc false`. Their roles:
 - `:public_key.pkix_test_data/1` needs `digest: :sha256`.
 - `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
   and a key file with its decoded entries. `Columba.Dial.reason/1` reports
-  the option's name alone. Pass every `connect` error through it.
+  the option's name alone. Pass every `connect` error through it, and
+  every `connect` crash through `Columba.Crash.names/3`.
 - `:ssl.connect/4` exits with the terms its process crashed on. For an
   inline key that fails to decode as its type, they include key bytes. The
   dial task catches every crash and answers `Columba.Crash.names/3`: the
   kind and the names in the reason. `Columba.Dial.keys_decode?/1` runs the
   same decode on the `{:certificate, …}` options and on `:transport_opts`
-  at pool start.
+  at pool start. `:ssl` logs the crash report of its own process for a
+  crash during the handshake, such as PEM text under a `:certs_keys` cert.
 - HPAX raises for a header name or value that is no string, inside the
   process that calls `Mint.HTTP2.request/5`. `Connection.request/4` checks
   both in the caller and answers `:rejected`.
