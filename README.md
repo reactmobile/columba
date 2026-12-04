@@ -293,9 +293,10 @@ queues show no private key, authorization header, device token or
 notification body.
 
 A connection's state includes Mint's header compression tables. They keep
-the `apns-id`, `apns-push-type`, `apns-expiration`, `apns-priority`,
-`apns-topic` and `apns-collapse-id` values of the connection's first
-request, and the response header values the server marked for indexing.
+the first value the connection sent under each of `apns-id`,
+`apns-push-type`, `apns-expiration`, `apns-priority`, `apns-topic` and
+`apns-collapse-id`, and the response header values the server marked for
+indexing.
 
 A dial that crashes is reported as `{kind, names}`: the tags, the exception
 module, the first stack frame and the call in what it crashed with. The
@@ -305,14 +306,22 @@ task logs a crash report with the terms the source crashed on. A
 connection process that exits is reported to the pushes waiting on it as
 `{:connection_down, names}`, and logs its own crash report.
 
+A push that crashes is reported with the terms it crashed on. `push/3`
+raises in its caller. A `push_many/3` task logs a crash report and returns
+an `:exit` error with the exit reason in `detail`. The
+`[:columba, :push, :exception]` event carries the reason and the stack
+trace.
+
 `:ssl` receives `:transport_opts` and the options of
 `{:certificate, ssl_options}` as given, and logs the crash reports of its
 own processes.
 
-An `:authentication` or `:transport_opts` value refused at start raises
-`ArgumentError` with a message that names the option and leaves the value
-out. Any other option error is a `NimbleOptions.ValidationError` that
-carries the refused value.
+Options that are no keyword list, and an `:authentication` or
+`:transport_opts` value refused at start, raise `ArgumentError` with a
+message that leaves the value out. An FCM pool without a project raises
+`ArgumentError` too. A value NimbleOptions refuses raises
+`NimbleOptions.ValidationError`, which keeps that value in its `:value`
+field.
 
 ## Telemetry
 

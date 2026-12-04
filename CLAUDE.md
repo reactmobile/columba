@@ -67,12 +67,14 @@ Internal modules are `@moduledoc false`. Their roles:
   - the authorization in the answer of the source task, which also reduces
     any other answer to `{:error, reason}` or `:bad_return`.
 
-  A `function_clause` error carries its arguments into the crash report and
-  into the `detail` of the `:exit` error `push_many/3` returns.
-  `Service.request/2` takes no authorization, and `Columba.post/3` adds the
-  header to the built request.
+  A push that crashes carries the terms it crashed on into its task's crash
+  report, the `[:columba, :push, :exception]` event and the `detail` of the
+  `:exit` error `push_many/3` returns. A `function_clause` error carries
+  its arguments. `Service.request/2` takes no authorization, and
+  `Columba.post/3` adds the header to the built request.
 
-  A crash reaches state, events and errors through `Columba.Crash.names/3`.
+  The crash of a dial, a credential source or a connection reaches state,
+  events and errors through `Columba.Crash.names/3`.
   The dial task and the token exchange catch a crash of `connect`,
   `Columba.Authorization` reduces the exit of a source task, and
   `Connection.request/4` the exit of a connection process. The source
@@ -80,8 +82,10 @@ Internal modules are `@moduledoc false`. Their roles:
   `{:error, reason}` passes through as the source wrote it.
 
   Mint's header compression tables are part of a connection's state. They
-  keep the `apns-*` header values of the connection's first request and
-  the response header values the server marked for indexing.
+  keep the first value the connection sent under each `apns-*` header
+  name and the response header values the server marked for indexing.
+  The names of `authorization`, `:path` and `content-type` are in HPACK's
+  static table, and Mint stores a value only under a name the table lacks.
 - **A notification makes a request or a `:rejected` result.**
   `Service.request/2` is total: it answers `{:error, field}` for a field the
   struct lacks, for a value of another type than the request takes, for a
@@ -150,7 +154,13 @@ Internal modules are `@moduledoc false`. Their roles:
   field, under `redact: true` as well. `:authentication` and
   `:transport_opts` are `type: :any`. The service module validates the
   first and `Columba.Options.validate!/2` the second, and both raise
-  `ArgumentError` with a fixed message.
+  `ArgumentError` with a fixed message. `validate!/2` first refuses
+  options that are no keyword list: `NimbleOptions` and `Keyword` raise
+  for them with the options in the error.
+- `:public_key.pem_decode/1` raises `function_clause` for PEM text cut off
+  before its END line, with the text's base64 lines in the stack frame.
+  `Columba.JWS.key/1` rescues every error of the decode and answers
+  `:error`.
 - A `%Notification{}` pattern matches a struct that lacks a key, and the
   type checker reads the pattern as a map with every key. `lacking/2` in
   `apns_test.exs` and `fcm_test.exs` deletes the key inside a function,
