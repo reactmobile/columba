@@ -1,6 +1,7 @@
 defmodule Columba.FCM.ServiceAccount do
   @moduledoc false
 
+  alias Columba.Crash
   alias Columba.Dial
   alias Columba.JWS
   alias Columba.Service
@@ -75,7 +76,7 @@ defmodule Columba.FCM.ServiceAccount do
     connect_opts = [mode: :passive, protocols: protocols, transport_opts: transport_opts]
 
     scheme
-    |> HTTP.connect(uri.host, uri.port, connect_opts)
+    |> connect(uri.host, uri.port, connect_opts)
     |> post(target, headers, body)
     |> collect(deadline)
   end
@@ -144,6 +145,14 @@ defmodule Columba.FCM.ServiceAccount do
 
   defp located(_uri), do: {:error, "expected token_uri to be an http or https URI"}
 
+  # `:ssl.connect/4` exits with the terms its process crashed on, and they
+  # can include bytes of a key among the socket options.
+  defp connect(scheme, host, port, connect_opts) do
+    HTTP.connect(scheme, host, port, connect_opts)
+  catch
+    kind, reason -> {:crashed, Crash.names(kind, reason, __STACKTRACE__)}
+  end
+
   defp scheme("https"), do: :https
   defp scheme("http"), do: :http
 
@@ -165,6 +174,8 @@ defmodule Columba.FCM.ServiceAccount do
 
     {:error, {:token_endpoint, reason}}
   end
+
+  defp post({:crashed, names}, _target, _headers, _body), do: {:error, {:token_endpoint, names}}
 
   defp collect({:ok, conn, ref}, deadline) do
     collect(conn, ref, deadline, %{status: nil, body: [], done?: false, failure: nil})

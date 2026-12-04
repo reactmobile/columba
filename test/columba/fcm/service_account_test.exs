@@ -305,6 +305,20 @@ defmodule Columba.FCM.ServiceAccountTest do
                {:error, {:token_endpoint, {:options, :key}}}
     end
 
+    test "names a crash inside :ssl and leaves out the key it crashed on", %{account: account} do
+      pki = TestPKI.generate()
+      listener = ScriptedServer.listen(0, tls: pki.server)
+      secure = %{account | "token_uri" => "https://localhost:#{listener.port}/token"}
+      {:ECPrivateKey, der} = pki.client[:key]
+      transport_opts = Keyword.put(pki.client, :key, {:RSAPrivateKey, der})
+
+      assert {:error, {:token_endpoint, {:exit, names}}} =
+               ServiceAccount.fetch(secure, transport_opts: transport_opts)
+
+      assert {{:badmatch, {module, function, arity}}, {:gen_statem, :call, 3}} = names
+      assert is_atom(module) and is_atom(function) and is_integer(arity)
+    end
+
     test "returns a timeout and closes when no response arrives in time", context do
       %{listener: listener, local: account} = context
 
