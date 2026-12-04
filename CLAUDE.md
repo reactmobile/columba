@@ -13,7 +13,7 @@ The rules in `/home/tory/work/CLAUDE.md` and
   moves alert-api's pushes onto v0.1.0.
 - **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's develop
   branch runs Elixir 1.20.5 on OTP 29.
-- **Branch:** remote `reactmobile/columba` (private). `mvp/apns-fcm` holds
+- **Branch:** remote `reactmobile/columba` (public). `mvp/apns-fcm` holds
   the MVP and is the default branch. Topic branches open PRs against it.
 - **Releases:** annotated tags `vX.Y.Z` on `mvp/apns-fcm`, each with a GitHub
   release. The tag matches `version` in `mix.exs`.
