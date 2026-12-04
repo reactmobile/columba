@@ -15,12 +15,13 @@ defmodule Columba.Crash do
   def names(kind, reason, _stacktrace), do: {kind, outline(reason)}
 
   defp outline(reason) when is_atom(reason), do: reason
-  defp outline(%{__exception__: true, __struct__: module}), do: module
+  defp outline(%{__exception__: true, __struct__: module}) when is_atom(module), do: module
+  defp outline({reason, []}), do: outline(reason)
 
   defp outline({reason, {module, function, arguments}})
        when is_atom(module) and is_atom(function) and is_list(arguments) do
     inner = outline(reason)
-    arity = length(arguments)
+    arity = count(arguments)
 
     {inner, {module, function, arity}}
   end
@@ -36,7 +37,8 @@ defmodule Columba.Crash do
   defp outline(tagged) when is_tuple(tagged) and is_atom(elem(tagged, 0)), do: elem(tagged, 0)
   defp outline(_other), do: :unknown
 
-  defp count(arity) when is_integer(arity), do: arity
-  defp count(arguments) when is_list(arguments), do: length(arguments)
+  # `length/1` fails its guard for an improper list.
+  defp count(arity) when arity in 0..255, do: arity
+  defp count(arguments) when length(arguments) in 0..255, do: length(arguments)
   defp count(_other), do: nil
 end

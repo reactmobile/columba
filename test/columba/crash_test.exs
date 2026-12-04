@@ -25,6 +25,39 @@ defmodule Columba.CrashTest do
                {:exit, {:function_clause, {:ssl_config, :private_key, 2}}}
     end
 
+    test "leaves out the arguments of a call given as an improper list" do
+      call = {:gen_tcp, :send, ["GET / " | "key-marker"]}
+
+      assert Crash.names(:exit, {:send_failed, call}, []) ==
+               {:exit, {:send_failed, {:gen_tcp, :send, nil}}}
+    end
+
+    test "leaves out the arguments of a frame given as an improper list" do
+      stack = [{:ssl_config, :private_key, ["key-marker" | :rsa], []}]
+
+      assert Crash.names(:exit, {:function_clause, stack}, []) ==
+               {:exit, {:function_clause, {:ssl_config, :private_key, nil}}}
+    end
+
+    test "leaves out an integer in a frame that is no arity" do
+      stack = [{:ssl_config, :private_key, 123_456_789_012_345_678_901_234_567_890, []}]
+
+      assert Crash.names(:exit, {:function_clause, stack}, []) ==
+               {:exit, {:function_clause, {:ssl_config, :private_key, nil}}}
+    end
+
+    test "answers :unknown for an exception map whose module is no atom" do
+      forged = %{__exception__: true, __struct__: "key-marker"}
+
+      assert Crash.names(:exit, forged, []) == {:exit, :unknown}
+    end
+
+    test "names an exception raised with an empty stack by its module" do
+      raised = %ArgumentError{message: "expected a keyword list, got: key-marker"}
+
+      assert Crash.names(:error, raised, []) == {:error, ArgumentError}
+    end
+
     for reason <- [:killed, :noproc, :shutdown] do
       test "keeps the exit reason #{inspect(reason)}" do
         assert Crash.names(:exit, unquote(reason), []) == {:exit, unquote(reason)}
