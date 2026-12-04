@@ -283,6 +283,26 @@ defmodule Columba.APNS.PoolTest do
       assert Keyword.fetch!(socket, :cacertfile) == "/etc/ssl/certs/ca-certificates.crt"
     end
 
+    for option <- [
+          :source_timeout,
+          :connect_timeout,
+          :send_timeout,
+          :backoff_min,
+          :backoff_max,
+          :drain_timeout,
+          :ping_timeout,
+          :ping_interval,
+          :validate_after
+        ] do
+      test "refuses a #{option} longer than receive waits", %{opts: opts} do
+        tuned = Keyword.put(opts, unquote(option), 4_294_967_296)
+
+        assert_raise NimbleOptions.ValidationError,
+                     ~r/invalid value for :#{unquote(option)} option/,
+                     fn -> APNS.child_spec(tuned) end
+      end
+    end
+
     test "the source signs a provider token with a fifty minute lifetime", %{opts: opts} do
       assert {:ok, "bearer " <> token, 3_000_000} = pool_config(opts).authorization.source.()
       assert [_header, _claims, _signature] = String.split(token, ".")

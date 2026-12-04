@@ -18,6 +18,9 @@ defmodule Columba.Options do
 
   @base_transport_opts [nodelay: true]
 
+  # `receive` waits `0xFFFFFFFF` milliseconds at most.
+  @longest_wait_ms 0xFFFFFFFF
+
   @tuning [
     pool_size: [
       type: :pos_integer,
@@ -25,7 +28,8 @@ defmodule Columba.Options do
       doc: "The number of connections the pool keeps open."
     ],
     source_timeout: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 10_000,
       doc: """
       How long one run of the credential source may take, in milliseconds. A
@@ -33,12 +37,14 @@ defmodule Columba.Options do
       """
     ],
     connect_timeout: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 10_000,
       doc: "How long a dial has for the TCP and TLS handshakes, in milliseconds."
     ],
     send_timeout: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 5_000,
       doc: """
       How long a write may wait for the socket to take it, in milliseconds. At
@@ -46,7 +52,8 @@ defmodule Columba.Options do
       """
     ],
     backoff_min: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 500,
       doc: """
       The ceiling of the wait before the second dial in a row, in milliseconds.
@@ -55,7 +62,8 @@ defmodule Columba.Options do
       """
     ],
     backoff_max: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 30_000,
       doc: """
       The largest ceiling of the wait between dials, in milliseconds. The
@@ -63,7 +71,8 @@ defmodule Columba.Options do
       """
     ],
     drain_timeout: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 30_000,
       doc: """
       How long a connection that received GOAWAY waits for its open requests
@@ -71,7 +80,8 @@ defmodule Columba.Options do
       """
     ],
     ping_timeout: [
-      type: :pos_integer,
+      type: {:custom, __MODULE__, :duration, []},
+      type_doc: "`t:pos_integer/0`",
       default: 5_000,
       doc: """
       How long a PING may stay unanswered, in milliseconds. At the limit the
@@ -79,7 +89,8 @@ defmodule Columba.Options do
       """
     ],
     ping_interval: [
-      type: :timeout,
+      type: {:custom, __MODULE__, :silence, []},
+      type_doc: "`t:timeout/0`",
       default: 60_000,
       doc: """
       How long a connection receives nothing before it sends a PING, in
@@ -87,7 +98,8 @@ defmodule Columba.Options do
       """
     ],
     validate_after: [
-      type: :timeout,
+      type: {:custom, __MODULE__, :silence, []},
+      type_doc: "`t:timeout/0`",
       default: 10_000,
       doc: """
       How long a connection receives nothing before it counts as idle, in
@@ -143,6 +155,34 @@ defmodule Columba.Options do
   end
 
   def endpoint(_other), do: {:error, "expected {:https | :http, host, port}"}
+
+  @doc """
+  Validates a duration option: milliseconds from 1 to the longest wait.
+  """
+  @spec duration(term()) :: {:ok, pos_integer()} | {:error, String.t()}
+  def duration(value) when is_integer(value) and value in 1..@longest_wait_ms do
+    {:ok, value}
+  end
+
+  def duration(other) do
+    {:error, "expected an integer from 1 to #{@longest_wait_ms}, got: #{inspect(other)}"}
+  end
+
+  @doc """
+  Validates a length of silence: `:infinity`, or milliseconds from 0 to the
+  longest wait.
+  """
+  @spec silence(term()) :: {:ok, timeout()} | {:error, String.t()}
+  def silence(:infinity), do: {:ok, :infinity}
+
+  def silence(value) when is_integer(value) and value in 0..@longest_wait_ms do
+    {:ok, value}
+  end
+
+  def silence(other) do
+    {:error,
+     "expected :infinity or an integer from 0 to #{@longest_wait_ms}, got: #{inspect(other)}"}
+  end
 
   @doc """
   Builds a pool's configuration from validated options and its service.
