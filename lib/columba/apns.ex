@@ -24,6 +24,7 @@ defmodule Columba.APNS do
 
   alias Columba.APNS.Notification
   alias Columba.APNS.ProviderToken
+  alias Columba.Dial
   alias Columba.Error
   alias Columba.FieldValue
   alias Columba.JWS
@@ -77,6 +78,9 @@ defmodule Columba.APNS do
           `:keyfile`, `:cert` and `:key`, or `:certs_keys`. PEM files go
           under `:certfile` and `:keyfile`. `:cert` takes DER and `:key`
           takes `{type, der}`.
+
+      A `{type, der}` key whose DER fails to decode as `type` raises
+      `ArgumentError` at start.
       """
     ]
   ]
@@ -315,7 +319,17 @@ defmodule Columba.APNS do
     refuse("expected :key to be {type, der} or a map. :keyfile names a PEM file")
   end
 
-  defp encoded(false, _key, ssl_options), do: {nil, ssl_options}
+  defp encoded(false, _key, ssl_options) do
+    ssl_options
+    |> Dial.keys_decode?()
+    |> decodable(ssl_options)
+  end
+
+  defp decodable(true, ssl_options), do: {nil, ssl_options}
+
+  defp decodable(false, _ssl_options) do
+    refuse("expected the DER under :key to decode as its type")
+  end
 
   defp signer({:ok, key}, key_id, team_id) when is_binary(key_id) and is_binary(team_id) do
     source = fn ->

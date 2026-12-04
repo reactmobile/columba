@@ -204,6 +204,46 @@ defmodule Columba.APNS.PoolTest do
       refute inspect(error) =~ "BEGIN PRIVATE KEY"
     end
 
+    test "refuses a key whose DER is of another type", %{name: name} do
+      pki = TestPKI.generate()
+      {:ECPrivateKey, der} = pki.client[:key]
+      authentication = {:certificate, cert: pki.client[:cert], key: {:PrivateKeyInfo, der}}
+
+      error =
+        assert_raise ArgumentError, fn ->
+          APNS.child_spec(name: name, authentication: authentication)
+        end
+
+      assert Exception.message(error) ==
+               "invalid value for :authentication option: " <>
+                 "expected the DER under :key to decode as its type"
+    end
+
+    test "refuses a key of another type among :certs_keys", %{name: name} do
+      pki = TestPKI.generate()
+      {:ECPrivateKey, der} = pki.client[:key]
+      pair = %{cert: pki.client[:cert], key: {:RSAPrivateKey, der}}
+
+      error =
+        assert_raise ArgumentError, fn ->
+          APNS.child_spec(name: name, authentication: {:certificate, certs_keys: [pair]})
+        end
+
+      assert Exception.message(error) ==
+               "invalid value for :authentication option: " <>
+                 "expected the DER under :key to decode as its type"
+    end
+
+    test "accepts a key whose DER decodes as its type", %{name: name} do
+      pki = TestPKI.generate()
+      pair = %{cert: pki.client[:cert], key: pki.client[:key]}
+      inline = {:certificate, cert: pki.client[:cert], key: pki.client[:key]}
+      paired = {:certificate, certs_keys: [pair, %{certfile: "cert.pem", keyfile: "key.pem"}]}
+
+      assert %{id: {Columba.Pool, ^name}} = APNS.child_spec(name: name, authentication: inline)
+      assert %{id: {Columba.Pool, ^name}} = APNS.child_spec(name: name, authentication: paired)
+    end
+
     test "is a supervisor identified by the pool name", %{name: name, opts: opts} do
       assert %{id: {Columba.Pool, ^name}, type: :supervisor} = APNS.child_spec(opts)
     end

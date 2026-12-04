@@ -94,4 +94,61 @@ defmodule Columba.DialTest do
       end
     end
   end
+
+  describe "keys_decode?/1" do
+    setup do
+      key = :public_key.generate_key({:namedCurve, :secp256r1})
+      sec1 = :public_key.der_encode(:ECPrivateKey, key)
+      pkcs8 = :public_key.der_encode(:PrivateKeyInfo, key)
+
+      %{sec1: sec1, pkcs8: pkcs8}
+    end
+
+    test "is true for options without an inline key" do
+      assert Dial.keys_decode?([])
+      assert Dial.keys_decode?(certfile: "cert.pem", keyfile: "key.pem")
+    end
+
+    test "is true for DER that decodes as its type", %{sec1: sec1, pkcs8: pkcs8} do
+      pairs = [%{key: {:ECPrivateKey, sec1}}, %{keyfile: "key.pem"}]
+
+      assert Dial.keys_decode?(key: {:ECPrivateKey, sec1})
+      assert Dial.keys_decode?(key: {:PrivateKeyInfo, pkcs8})
+      assert Dial.keys_decode?(certs_keys: pairs)
+    end
+
+    test "is false for DER of another type", %{sec1: sec1, pkcs8: pkcs8} do
+      refute Dial.keys_decode?(key: {:PrivateKeyInfo, sec1})
+      refute Dial.keys_decode?(key: {:RSAPrivateKey, sec1})
+      refute Dial.keys_decode?(key: {:ECPrivateKey, pkcs8})
+    end
+
+    test "is false for bytes that are no DER" do
+      refute Dial.keys_decode?(key: {:ECPrivateKey, "-----BEGIN EC PRIVATE KEY-----"})
+      refute Dial.keys_decode?(key: {:ECPrivateKey, ~c"a charlist"})
+    end
+
+    test "is false for a type :public_key has no decoder for", %{sec1: sec1} do
+      refute Dial.keys_decode?(key: {:NoSuchType, sec1})
+      refute Dial.keys_decode?(key: {"ECPrivateKey", sec1})
+    end
+
+    test "is false for one such key among :certs_keys", %{sec1: sec1} do
+      pairs = [%{key: {:ECPrivateKey, sec1}}, %{key: {:PrivateKeyInfo, sec1}}]
+
+      refute Dial.keys_decode?(certs_keys: pairs)
+      refute Dial.keys_decode?(nodelay: true, certs_keys: pairs, verify: :verify_peer)
+    end
+
+    test "is true for a key in another form" do
+      assert Dial.keys_decode?(key: %{algorithm: :ecdsa, engine: make_ref(), key_id: "id"})
+      assert Dial.keys_decode?(key: "-----BEGIN PRIVATE KEY-----")
+    end
+
+    test "is true for options of another shape", %{sec1: sec1} do
+      assert Dial.keys_decode?(:none)
+      assert Dial.keys_decode?([:inet6, {:certs_keys, :none}, {:certs_keys, [:none | :tail]}])
+      assert Dial.keys_decode?([{:nodelay, true} | {:PrivateKeyInfo, sec1}])
+    end
+  end
 end

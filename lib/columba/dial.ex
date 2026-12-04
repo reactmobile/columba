@@ -55,4 +55,51 @@ defmodule Columba.Dial do
   defp count(arity) when is_integer(arity), do: arity
   defp count(arguments) when is_list(arguments), do: length(arguments)
   defp count(_other), do: nil
+
+  @doc """
+  Returns whether every `{type, der}` key in the socket options decodes as
+  its type: the key under `:key` and the one of each `:certs_keys` pair.
+
+  `:ssl` decodes such a key with `:public_key.der_decode/2` while it
+  connects, and exits with the decoder's error when the decode fails. That
+  error can carry bytes of the key.
+  """
+  @spec keys_decode?(term()) :: boolean()
+  def keys_decode?(ssl_options) do
+    ssl_options
+    |> inline_keys()
+    |> Enum.all?(&decodes?/1)
+  end
+
+  defp inline_keys([{:key, key} | options]) do
+    rest = inline_keys(options)
+
+    [key | rest]
+  end
+
+  defp inline_keys([{:certs_keys, pairs} | options]) do
+    paired = inline_keys(pairs)
+    rest = inline_keys(options)
+
+    paired ++ rest
+  end
+
+  defp inline_keys([%{key: key} | pairs]) do
+    rest = inline_keys(pairs)
+
+    [key | rest]
+  end
+
+  defp inline_keys([_other | rest]), do: inline_keys(rest)
+  defp inline_keys(_end), do: []
+
+  defp decodes?({type, der}) do
+    :public_key.der_decode(type, der)
+
+    true
+  rescue
+    _exception -> false
+  end
+
+  defp decodes?(_other), do: true
 end
