@@ -42,6 +42,7 @@ defmodule Columba.APNS do
   @hosts %{production: "api.push.apple.com", development: "api.sandbox.push.apple.com"}
 
   @certificate_keys [:cert, :certfile, :certs_keys]
+  @authentication_shapes "expected {:token, keyword} or {:certificate, keyword}"
 
   @service_options [
     name: [
@@ -277,7 +278,15 @@ defmodule Columba.APNS do
   end
 
   # The messages leave the option's value out: it contains a private key.
-  defp credentials({:token, fields}) when is_list(fields) do
+  defp credentials({kind, fields}) when kind in [:token, :certificate] do
+    fields
+    |> Keyword.keyword?()
+    |> credentials(kind, fields)
+  end
+
+  defp credentials(_other), do: refuse(@authentication_shapes)
+
+  defp credentials(true, :token, fields) do
     key_id = Keyword.get(fields, :key_id)
     team_id = Keyword.get(fields, :team_id)
 
@@ -287,13 +296,13 @@ defmodule Columba.APNS do
     |> signer(key_id, team_id)
   end
 
-  defp credentials({:certificate, ssl_options}) when is_list(ssl_options) do
+  defp credentials(true, :certificate, ssl_options) do
     @certificate_keys
     |> Enum.any?(&Keyword.has_key?(ssl_options, &1))
     |> certificate(ssl_options)
   end
 
-  defp credentials(_other), do: refuse("expected {:token, keyword} or {:certificate, keyword}")
+  defp credentials(false, _kind, _fields), do: refuse(@authentication_shapes)
 
   defp certificate(true, ssl_options) do
     key = Keyword.get(ssl_options, :key)

@@ -451,5 +451,56 @@ defmodule Columba.APNS.PoolTest do
       refute Exception.message(error) =~ "BEGIN PRIVATE KEY"
       refute inspect(error) =~ "BEGIN PRIVATE KEY"
     end
+
+    defp refusal(opts) do
+      APNS.child_spec(opts)
+
+      flunk("expected the options to be refused")
+    rescue
+      error in ArgumentError ->
+        shown = inspect({error, __STACKTRACE__}, limit: :infinity, printable_limit: :infinity)
+
+        {Exception.message(error), shown}
+    end
+
+    for {label, tail} <- [{"a stray term", [:oops]}, {"an improper tail", :oops}] do
+      test "refuses certificate options with #{label} and keeps the key out", %{name: name} do
+        pki = TestPKI.generate()
+        ssl_options = [{:cert, pki.client[:cert]}, {:key, pki.client[:key]} | unquote(tail)]
+
+        {message, shown} = refusal(name: name, authentication: {:certificate, ssl_options})
+
+        assert message ==
+                 "invalid value for :authentication option: " <>
+                   "expected {:token, keyword} or {:certificate, keyword}"
+
+        refute shown =~ "ECPrivateKey"
+      end
+
+      test "refuses token fields with #{label} and keeps the key out", context do
+        %{name: name, pem: pem} = context
+        fields = [{:key, pem}, {:key_id, "ABC123DEFG"}, {:team_id, "DEF123GHIJ"} | unquote(tail)]
+
+        {message, shown} = refusal(name: name, authentication: {:token, fields})
+
+        assert message ==
+                 "invalid value for :authentication option: " <>
+                   "expected {:token, keyword} or {:certificate, keyword}"
+
+        refute shown =~ "PRIVATE KEY"
+      end
+    end
+
+    test "refuses token fields with an improper tail after the key alone", context do
+      %{name: name, pem: pem} = context
+
+      {message, shown} = refusal(name: name, authentication: {:token, [{:key, pem} | :oops]})
+
+      assert message ==
+               "invalid value for :authentication option: " <>
+                 "expected {:token, keyword} or {:certificate, keyword}"
+
+      refute shown =~ "PRIVATE KEY"
+    end
   end
 end
