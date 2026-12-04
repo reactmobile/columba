@@ -32,8 +32,8 @@ defmodule Columba.Connection do
 
   @typedoc """
   What a connection publishes under `{:connection, slot}` in its registry:
-  its state, its queued plus in-flight requests, and the server's stream
-  limit.
+  its state, its queued plus in-flight request count, and the server's
+  stream limit.
   """
   @type entry ::
           {:connecting | :backoff | :validating | :ready | :idle | :draining,
@@ -76,9 +76,9 @@ defmodule Columba.Connection do
   request in flight at `reply_by` is cancelled and answered
   `{:error, :unconfirmed, :deadline}`.
 
-  A request that reaches `send_by` on a connection waiting for a socket is
-  answered `{:error, :not_sent, {:deadline, failure}}`. `failure` is the
-  error of the last dial, or the loss the connection is dialing after.
+  A request that reaches `send_by` while the connection is redialing after a
+  failure is answered `{:error, :not_sent, {:deadline, failure}}`. `failure`
+  is the last dial error or the loss the connection is dialing after.
 
   A connection lost with the request queued answers `:not_sent`. A connection
   lost with the request in flight answers `:unconfirmed`.
@@ -96,9 +96,9 @@ defmodule Columba.Connection do
   flow-control window is exhausted. A request Mint refuses to encode is
   answered `{:error, :rejected, reason}`.
 
-  A header whose name or value is no string is answered `{:error, :rejected,
-  {:invalid_header, name}}` in the calling process, and the request stays
-  there.
+  A header with a non-string name or value is answered
+  `{:error, :rejected, {:invalid_header, name}}` in the calling process, and
+  the request stays there.
 
   A connection that received nothing for `validate_after` pings before it
   posts the next request, and when a request in flight reaches `reply_by`.
@@ -106,9 +106,9 @@ defmodule Columba.Connection do
   A connection that received nothing for `ping_interval` pings unprompted.
   A ping unanswered for `ping_timeout` counts as a lost connection.
 
-  A lost connection dials again after a backoff that grows with each loss
-  in a row. A completed response ends the row, and so does a connection that
-  stayed up for `backoff_max`.
+  A lost connection dials again after a backoff that grows with each
+  consecutive loss. A completed response resets the backoff, as does staying
+  up for `backoff_max`.
 
   A write the socket leaves blocked for `send_timeout` counts as a lost
   connection, and the request being written is answered `:not_sent`. A
@@ -144,8 +144,8 @@ defmodule Columba.Connection do
       {^alias, reply} ->
         reply
 
-      # A monitor answers `:noproc` for a process that had exited before it,
-      # so the cast reached no connection.
+      # A monitor delivers `:noproc` for a process that is already down, so
+      # the cast reaches no connection.
       {:DOWN, ^alias, :process, _pid, :noproc} ->
         {:error, :not_sent, {:connection_down, :noproc}}
 

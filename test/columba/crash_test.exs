@@ -9,7 +9,7 @@ defmodule Columba.CrashTest do
       {:ssl_config, :init, 2, [file: ~c"ssl_config.erl", line: 50]}
     ]
 
-    test "keeps the tag, the first frame and the call of an exit out of a server" do
+    test "keeps the tag, first frame, and call of a server exit" do
       call = {:gen_statem, :call, [self(), {:start, 10_000}, :infinity]}
       reason = {{{:badmatch, {:error, "key-marker"}}, @stack}, call}
 
@@ -25,28 +25,28 @@ defmodule Columba.CrashTest do
                {:exit, {:function_clause, {:ssl_config, :private_key, 2}}}
     end
 
-    test "leaves out the arguments of a call given as an improper list" do
+    test "sets arity to nil for a call with an improper argument list" do
       call = {:gen_tcp, :send, ["GET / " | "key-marker"]}
 
       assert Crash.names(:exit, {:send_failed, call}, []) ==
                {:exit, {:send_failed, {:gen_tcp, :send, nil}}}
     end
 
-    test "leaves out the arguments of a frame given as an improper list" do
+    test "sets arity to nil for a frame with an improper argument list" do
       stack = [{:ssl_config, :private_key, ["key-marker" | :rsa], []}]
 
       assert Crash.names(:exit, {:function_clause, stack}, []) ==
                {:exit, {:function_clause, {:ssl_config, :private_key, nil}}}
     end
 
-    test "leaves out an integer in a frame that is no arity" do
+    test "sets arity to nil for an invalid integer arity in a frame" do
       stack = [{:ssl_config, :private_key, 123_456_789_012_345_678_901_234_567_890, []}]
 
       assert Crash.names(:exit, {:function_clause, stack}, []) ==
                {:exit, {:function_clause, {:ssl_config, :private_key, nil}}}
     end
 
-    test "answers :unknown for an exception map whose module is no atom" do
+    test "returns :unknown for an exception map with a non-atom module" do
       forged = %{__exception__: true, __struct__: "key-marker"}
 
       assert Crash.names(:exit, forged, []) == {:exit, :unknown}
@@ -82,7 +82,7 @@ defmodule Columba.CrashTest do
     end
 
     for reason <- ["key-marker", 42, ["key-marker"], %{key: "key-marker"}, {"key-marker", 1}] do
-      test "answers :unknown for #{inspect(reason)}" do
+      test "returns :unknown for #{inspect(reason)}" do
         assert Crash.names(:exit, unquote(Macro.escape(reason)), []) == {:exit, :unknown}
       end
     end

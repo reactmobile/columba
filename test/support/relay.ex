@@ -3,8 +3,8 @@ defmodule Columba.Relay do
   A TCP relay for tests.
 
   Each accepted socket is paired with a new socket to the target port, and
-  bytes pass both ways. After `freeze/1` the pairs open at that moment pass
-  nothing more and stay open. Pairs accepted later relay as before.
+  bytes pass both ways. After `freeze/1`, open pairs stop passing bytes and
+  stay open. Pairs accepted later relay as before.
   """
 
   use GenServer, restart: :temporary

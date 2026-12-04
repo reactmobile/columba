@@ -162,7 +162,7 @@ defmodule Columba.ScriptedServerTest do
     assert {_conn, [{:pong, ^ping}]} = recv_until(conn, &({:pong, ping} in &1))
   end
 
-  test "auto_pong/2 switches answering on a served connection", context do
+  test "auto_pong/2 disables automatic pong on a served connection", context do
     %{listener: listener, conn: conn} = context
     peer = ScriptedServer.accept(listener)
     conn = open(conn)
@@ -266,7 +266,7 @@ defmodule Columba.ScriptedServerTest do
     assert ScriptedServer.next?(peer, :request, 1_000)
   end
 
-  test "keeps the connection window shut when replenish is off", context do
+  test "withholds connection window updates when replenish is off", context do
     %{listener: listener, conn: conn} = context
     peer = ScriptedServer.accept(listener, replenish: false)
     body = String.duplicate("a", 40_000)

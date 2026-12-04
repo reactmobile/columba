@@ -77,12 +77,12 @@ defmodule Columba.FCM.ServiceAccountTest do
       end
     end
 
-    test "refuses a term that is no map" do
+    test "refuses a term that is not a map" do
       assert {:error, message} = ServiceAccount.validate("service-account.json")
       assert message =~ "client_email, private_key and token_uri"
     end
 
-    test "refuses a private key that is no RSA key and leaves it out of the message", context do
+    test "refuses a non-RSA private key and omits it from the message", context do
       ec = :public_key.generate_key({:namedCurve, :secp256r1})
       entry = :public_key.pem_entry_encode(:PrivateKeyInfo, ec)
       pem = :public_key.pem_encode([entry])
@@ -94,7 +94,7 @@ defmodule Columba.FCM.ServiceAccountTest do
       refute message =~ "BEGIN PRIVATE KEY"
     end
 
-    test "refuses a private key that is no PEM text", %{account: account} do
+    test "refuses a private key that is not PEM text", %{account: account} do
       assert {:error, message} = ServiceAccount.validate(%{account | "private_key" => "secret"})
       assert message =~ "RSA private key"
       refute message =~ "secret"
@@ -153,7 +153,7 @@ defmodule Columba.FCM.ServiceAccountTest do
   end
 
   describe "token_request/2" do
-    test "posts the assertion to the account's token URI as a form", %{account: account} do
+    test "builds a form request with the assertion for the token URI", %{account: account} do
       {uri, headers, body} = ServiceAccount.token_request(account, 1_328_550_785)
       assertion = ServiceAccount.assertion(account, 1_328_550_785)
 
@@ -187,7 +187,7 @@ defmodule Columba.FCM.ServiceAccountTest do
                {:error, {:token_endpoint, :ungranted, ["id_token"]}}
     end
 
-    test "names the fields of a 200 whose token it leaves ungranted, without their values" do
+    test "names the fields of an ungranted 200 response without their values" do
       body =
         ~s({"expires_in":"3600","access_token":"1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M"})
 
@@ -195,7 +195,7 @@ defmodule Columba.FCM.ServiceAccountTest do
                {:error, {:token_endpoint, :ungranted, ["access_token", "expires_in"]}}
     end
 
-    test "leaves out a 200 body that is no JSON object" do
+    test "omits a 200 body that is not a JSON object" do
       body = "access_token=1/8xbJqaOZXSUZbHLl5EOtu1pxz3fmmetKx9W8CV4t79M&expires_in=3600"
 
       assert ServiceAccount.token_response(200, body) ==

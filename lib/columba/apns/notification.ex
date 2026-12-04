@@ -1,23 +1,23 @@
 defmodule Columba.APNS.Notification do
   @moduledoc """
-  One notification for one device token, as APNs takes it.
+  An APNs notification for a single device token.
 
   The fields map onto the request Apple documents in "Sending notification
   requests to APNs":
 
     * `device_token` - the hexadecimal device token in the request path.
     * `topic` - the `apns-topic` header, the app's bundle ID with any suffix
-      the push type calls for.
+      the push type requires.
     * `push_type` - the `apns-push-type` header.
     * `id` - the `apns-id` header, a canonical UUID. APNs creates one when it
       is absent.
     * `expiration` - the `apns-expiration` header in UNIX epoch seconds. `0`
-      asks for a single delivery attempt without storage.
+      requests a single delivery attempt without storage.
     * `priority` - the `apns-priority` header: `10`, `5` or `1`.
     * `collapse_id` - the `apns-collapse-id` header, at most 64 bytes.
     * `payload` - the JSON body.
 
-  A `nil` field leaves its header out of the request.
+  A `nil` field omits its header from the request.
   """
 
   @type push_type ::

@@ -51,7 +51,7 @@ defmodule Columba.TelemetryTest do
                @dialed <> " duration_ms=10000 failures=3 reason=:timeout"
   end
 
-  test "logs a drain with the requests it leaves" do
+  test "logs a drain with its in-flight and queued counts" do
     metadata = Map.put(@connection, :reason, :goaway)
     log = logged([:columba, :connection, :drain], %{in_flight: 4, queued: 2}, metadata)
 
@@ -60,7 +60,7 @@ defmodule Columba.TelemetryTest do
                @dialed <> " reason=:goaway in_flight=4 queued=2"
   end
 
-  test "logs the error code and debug data of a drain that has them" do
+  test "logs drain detail when present" do
     detail = {:server_closed_connection, :enhance_your_calm, "too_many_pings"}
     metadata = Map.merge(@connection, %{reason: :goaway, detail: detail})
     log = logged([:columba, :connection, :drain], %{in_flight: 0, queued: 0}, metadata)
@@ -71,7 +71,7 @@ defmodule Columba.TelemetryTest do
                " reason=:goaway detail=" <> inspect(detail) <> " in_flight=0 queued=0"
   end
 
-  test "leaves the detail out of a drain without one" do
+  test "omits drain detail when nil" do
     metadata = Map.merge(@connection, %{reason: :recycling, detail: nil})
     log = logged([:columba, :connection, :drain], %{in_flight: 2, queued: 0}, metadata)
 
@@ -97,7 +97,7 @@ defmodule Columba.TelemetryTest do
              "[info] [Columba] authorization refreshed pool=MyApp.FCM duration_ms=212 lifetime_s=3600"
   end
 
-  test "logs a failed credential source as a warning" do
+  test "logs an authorization failure as a warning" do
     reason = {:token_endpoint, 400, ~s({"error":"invalid_grant"})}
     measurements = %{duration: native(80), failures: 2}
     metadata = %{pool: MyApp.FCM, reason: reason}
@@ -114,7 +114,7 @@ defmodule Columba.TelemetryTest do
     assert log =~ "[warning] [Columba] authorization expired pool=MyApp.FCM"
   end
 
-  test "keeps every value out of the message" do
+  test "omits metadata from the log message" do
     plain =
       capture_log([format: "$message\n", metadata: []], fn ->
         :telemetry.execute([:columba, :connection, :up], %{duration: native(153)}, @connection)
@@ -123,7 +123,7 @@ defmodule Columba.TelemetryTest do
     assert plain == "[Columba] connection up\n"
   end
 
-  test "stays silent about pings and pushes" do
+  test "ignores ping and push events" do
     ping = logged([:columba, :connection, :ping], %{duration: native(12)}, @connection)
 
     stop =
@@ -139,11 +139,11 @@ defmodule Columba.TelemetryTest do
     refute stop =~ "Columba"
   end
 
-  test "attach_default_logger/0 reports a second attachment" do
+  test "attach_default_logger/0 returns an error on a second attachment" do
     assert Telemetry.attach_default_logger() == {:error, :already_exists}
   end
 
-  test "detach_default_logger/0 stops the lines" do
+  test "detach_default_logger/0 stops logging" do
     assert Telemetry.detach_default_logger() == :ok
     assert logged([:columba, :connection, :up], %{duration: native(1)}, @connection) == ""
     assert Telemetry.detach_default_logger() == {:error, :not_found}

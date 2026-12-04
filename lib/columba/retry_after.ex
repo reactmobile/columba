@@ -24,14 +24,15 @@ defmodule Columba.RetryAfter do
   defguardp is_digit(byte) when byte in ?0..?9
 
   @doc """
-  Reads a `Retry-After` field value as a wait in milliseconds.
+  Parses a `Retry-After` field value into a wait in milliseconds.
 
   `now` is the current time in seconds since the epoch.
 
-  A delay in seconds is the wait itself. An HTTP-date in one of the three
-  formats of RFC 9110 section 5.6.7 is the time left until it.
+  A delay in seconds converts to milliseconds. An HTTP-date in one of the three
+  RFC 9110 section 5.6.7 formats yields the milliseconds remaining until that
+  instant.
 
-  `:error` answers any other value and a date that has passed.
+  Returns `:error` for any other value or for a date at or before `now`.
   """
   @spec wait_ms(String.t(), integer()) :: {:ok, non_neg_integer()} | :error
   def wait_ms(<<first, _rest::binary>> = value, _now) when is_digit(first) do
@@ -96,8 +97,8 @@ defmodule Columba.RetryAfter do
     end
   end
 
-  # RFC 9110 section 5.6.7 reads a two digit year that lands more than 50
-  # years ahead as the most recent past year with those digits.
+  # RFC 9110 section 5.6.7 interprets a two-digit year more than 50 years
+  # ahead as the most recent past year with those digits.
   defp recent({:ok, digits}, month, day, time, now) do
     horizon =
       now

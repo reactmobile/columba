@@ -36,9 +36,8 @@ defmodule Columba.Pool do
   def start_link(config), do: Supervisor.start_link(__MODULE__, config)
 
   @doc """
-  Returns what every push to the pool reads: its service module, that
-  service's configuration and whether requests carry an `authorization`
-  header.
+  Returns the pool's static configuration: its service module, the service's
+  configuration, and whether requests carry an `authorization` header.
 
   Raises `ArgumentError` when no pool runs under `name`.
   """
@@ -63,9 +62,9 @@ defmodule Columba.Pool do
   @spec tasks(name()) :: {:via, Registry, {name(), :tasks}}
   def tasks(name), do: {:via, Registry, {name, :tasks}}
 
-  # The registry stores every name and entry below it, and the task supervisor
-  # runs the blocking calls of the processes after it. `:rest_for_one`
-  # restarts those processes along with either one.
+  # Children after the registry register names and entries in it, and
+  # children after the task supervisor run blocking calls under it.
+  # `:rest_for_one` restarts subsequent children when either terminates.
   @impl Supervisor
   def init(config) do
     static = %{

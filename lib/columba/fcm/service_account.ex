@@ -23,7 +23,7 @@ defmodule Columba.FCM.ServiceAccount do
   Checks that `account` has what `fetch/2` reads: `client_email`, an RSA
   `private_key` and an http or https `token_uri`.
 
-  The messages leave the account's values out.
+  Error messages omit the account's values.
   """
   @spec validate(term()) :: :ok | {:error, String.t()}
   def validate(%{"client_email" => email, "private_key" => pem, "token_uri" => token_uri})
@@ -123,9 +123,9 @@ defmodule Columba.FCM.ServiceAccount do
   Reads the token endpoint's response as an `authorization` header value and
   the token's lifetime in milliseconds.
 
-  A status other than 200 comes back with its body. A 200 without a token and
-  an integer lifetime comes back as `:ungranted` with the names of the fields
-  it carried, and their values left out.
+  A status other than 200 returns its body. A 200 response missing a string
+  token or a positive integer lifetime returns `:ungranted` with the sorted
+  field names, omitting their values.
   """
   @spec token_response(100..599, binary()) ::
           {:ok, authorization :: String.t(), expires_in_ms :: pos_integer()}

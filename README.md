@@ -8,7 +8,7 @@ verdict under a deadline the caller sets.
 
 ## Installation
 
-Columba lives in the GitHub repository `reactmobile/columba`. Add it to
+Columba is hosted in the GitHub repository `reactmobile/columba`. Add it to
 `mix.exs` as a git dependency on a release tag:
 
 ```elixir
@@ -56,14 +56,14 @@ Supervisor.start_link(children, strategy: :one_for_one)
 | `{:certificate, ssl_options}` | Presents a TLS client certificate. `ssl_options` contains `:certfile` and `:keyfile`, `:cert` and `:key`, or `:certs_keys`, as `:ssl` takes them. PEM files go under `:certfile` and `:keyfile`. `:cert` takes one DER certificate or a list of them, and `:key` takes `{type, der}`. A `{type, der}` key whose DER fails to decode as `type` raises `ArgumentError` at start. |
 
 `environment: :development` dials `api.sandbox.push.apple.com`. `:endpoint`
-takes `{:https, host, port}` and replaces the host, for example
+takes `{:https, host, port}` and replaces the host and port, for example
 `{:https, "api.push.apple.com", 2197}`.
 
 ### FCM authentication
 
 | Value | Effect |
 |---|---|
-| `{:service_account, account}` | `account` is the service account key file, as JSON text or as a decoded map. The pool signs an RS256 assertion, exchanges it at the account's `token_uri` and replaces the access token at five sixths of its lifetime. |
+| `{:service_account, account}` | `account` is the service account key file, as JSON text or as a decoded map. The pool signs an RS256 assertion, exchanges it at the account's `token_uri` and replaces the access token at five-sixths of its lifetime. |
 | `{:source, fun}` | `fun` is a zero-arity function that returns `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`. The pool calls it for each token. A header with a line break or a NUL in it, or with a space or tab at either end, counts as a failed run. |
 
 `:project` names the Firebase project. With a service account it defaults to
@@ -94,8 +94,8 @@ Both services take these.
 `4_294_967_295` milliseconds at most, the longest wait `receive` takes.
 
 Connections verify the server's certificate against the operating system's
-trust store, read with `:public_key.cacerts_get/0`. `cacertfile:` or
-`cacerts:` under `:transport_opts` names another. The FCM token exchange
+trust store, read with `:public_key.cacerts_get/0`. `:cacertfile` or
+`:cacerts` under `:transport_opts` names another. The FCM token exchange
 dials with the same `:transport_opts`.
 
 ## Sending
@@ -152,10 +152,10 @@ A notification the pool's service has no request for returns
 `{:error, %Columba.Error{class: :rejected, reason: :invalid_notification}}`
 from `push/3` and `push_many/3`, and nothing is sent. The
 `:invalid_notification` row under Results lists the cases. A field of the
-right type goes to the service as given, and the service answers for it.
+right type goes to the service as given, and the service accepts or rejects it.
 
-`Columba.push_many/3` sends a list side by side and returns one result for
-each notification, in their order:
+`Columba.push_many/3` sends a list of notifications concurrently and returns
+one result for each notification, in input order:
 
 ```elixir
 results = Columba.push_many(MyApp.APNS, notifications, timeout: 10_000, max_concurrency: 500)
@@ -168,7 +168,7 @@ results = Columba.push_many(MyApp.APNS, notifications, timeout: 10_000, max_conc
 | `:timeout` | `10_000` | The whole budget in milliseconds, `4_294_962_295` at most. `push_many/3` runs every notification under one budget counted from the call. |
 | `:attempt_timeout` | a third of `:timeout` | Milliseconds one connection has to send the request. |
 | `:delivery` | `:at_most_once` | `:at_most_once` or `:at_least_once`. |
-| `:max_concurrency` | `1_000` | `push_many/3` only. Notifications under way at once. |
+| `:max_concurrency` | `1_000` | `push_many/3` only. Notifications in progress at once. |
 
 An option outside this table, or a value outside its type, raises
 `NimbleOptions.ValidationError`.
@@ -199,17 +199,17 @@ does next:
 | `:connection_lost` | `:unavailable` | The connection closed with the request queued. `detail` is `{:connection_lost, cause}`. |
 | `:connection_lost` | `:unconfirmed` | The connection closed with the request in flight. |
 | `:no_connection` | `:unavailable` | The pool has no connection registered. |
-| `:no_authorization` | `:unavailable` | The credential source produced no authorization within the budget. `detail` is its last failure. A source that crashed is `{:exit, names}`, with the values of what it crashed with left out. |
+| `:no_authorization` | `:unavailable` | The credential source produced no authorization within the budget. `detail` is its last failure. When the source crashed, `detail` is `{:exit, names}`, with the crash values omitted. |
 | `:goaway` | `:unavailable` | The server's GOAWAY left the request unprocessed. |
 | `:draining`, `:recycling` | `:unavailable` | The connection was closing and handed the request back unsent. |
 | `:refused_stream` | `:unavailable` | The server refused the stream before processing it. |
-| `:send_failed` | `:unavailable` | The socket failed while the request was written. |
+| `:send_failed` | `:unavailable` | The socket failed while the request was being written. |
 | `:stream_error` | `:unconfirmed` | The server reset the stream after the request went out. |
 | `:drain_timeout` | `:unconfirmed` | The request was in flight when a draining connection closed at `:drain_timeout`. |
 | `:connection_down`, `:unresponsive` | `:unconfirmed` | The connection process exited, or gave no answer by the deadline. After an exit, `detail` is `{:connection_down, names}`: the tags and the first stack frame of the exit reason. |
 | `:connection_down` | `:unavailable` | The connection process had exited before the request reached it. |
 | `:max_header_list_size_exceeded`, `:exceeds_window_size` | `:rejected` | The request is larger than the server's HTTP/2 settings admit. |
-| `:invalid_notification` | `:rejected` | The pool's service has no request for the notification, and nothing is sent. `detail` is `{:invalid_notification, field}`. `field` names a field the struct lacks, a field whose value has another type than the request takes, an APNs header field with a NUL, LF or CR in it or with a space or tab at either end, or the payload or message without a JSON encoding. It is `nil` for a notification of another service. `Columba.APNS.request/2` and `Columba.FCM.request/2` list the types. |
+| `:invalid_notification` | `:rejected` | The pool's service has no request for the notification, and nothing is sent. `detail` is `{:invalid_notification, field}`. `field` names a missing struct field, a field whose value has the wrong type, an APNs header field with a NUL, LF or CR in it or with a space or tab at either end, or the payload or message without a JSON encoding. It is `nil` for a notification of another service. `Columba.APNS.request/2` and `Columba.FCM.request/2` list the types. |
 | `:exit` | `:unconfirmed` | A `push_many/3` task exited. `detail` is what it exited with. |
 | `:unrecognized` | by HTTP status | The service answered with an error outside its documented table. |
 
@@ -222,18 +222,18 @@ response.
 Within the budget, `push/3` repeats what is safe to repeat:
 
 - A request that no connection sent goes to another connection.
-- An `:unavailable` verdict with `retry_after_ms` is waited out and the
-  request posted again, when the wait fits the remaining budget. Each further
-  wait is at least twice the one before it, lengthened by up to a quarter at
-  random.
-- With `delivery: :at_most_once`, a request that was sent is never sent
-  again. A missing reply returns `:unconfirmed` at `:timeout`.
+- On an `:unavailable` verdict with `retry_after_ms`, `push/3` waits and
+  sends the request again when the wait fits the remaining budget. Each
+  further wait is at least twice the one before it, lengthened by up to a
+  quarter at random.
+- With `delivery: :at_most_once`, a request is sent at most once. A missing
+  reply returns `:unconfirmed` at `:timeout`.
 - With `delivery: :at_least_once`, a sent request with no reply at
   `:attempt_timeout` is cancelled and sent on another connection. The device
   may receive the notification more than once. An `apns-collapse-id` or an
-  FCM `collapse_key` lets the device merge duplicates. Once one of its
-  requests was sent, the push returns that request's `:unconfirmed` error in
-  place of a later `:unavailable` one.
+  FCM `collapse_key` lets the device merge duplicates. Once a request has
+  been sent, the push returns that request's `:unconfirmed` error in place of
+  a later `:unavailable` one.
 
 ## Connections
 
@@ -248,8 +248,9 @@ Each connection is a state machine over one Mint HTTP/2 socket.
   requests and the server's stream limit to the pool's `Registry`. A push
   takes a ready connection with spare stream capacity first, then an idle
   or validating one, then a saturated one, then one that is dialing, backing
-  off or draining. Within a state the least loaded wins. Connections the push
-  already tried are passed over while another is registered.
+  off or draining. Within a state, the least loaded connection is chosen.
+  Connections the push already tried are passed over while another is
+  registered.
 - **Deadlines.** `send_by` bounds the time a request waits to be written.
   `reply_by` bounds the wait for its response. A request past `reply_by` is
   cancelled with RST_STREAM.
@@ -265,7 +266,7 @@ Each connection is a state machine over one Mint HTTP/2 socket.
 - **Backoff.** The first dial after a loss follows at once. Each later dial
   waits a random time in the upper half of a ceiling that doubles from
   `:backoff_min` to `:backoff_max`. A completed response resets the count,
-  and so does a connection that stayed up for `:backoff_max`.
+  and so does a connection that stays up for `:backoff_max`.
 
 ```
 Columba.APNS / Columba.FCM (Supervisor, rest_for_one)
@@ -286,13 +287,13 @@ times. A restarted authorization process resumes them, and the connections
 keep sending the same header.
 
 A push reads the authorization header and the connection table from ETS and
-talks to one connection process.
+communicates with one connection process.
 
 ## Reports
 
 Supervisor and crash reports print child specs, process state and queued
 messages. The socket options, each request and the authorization header
-cross between a pool's processes as functions, which print without their
+pass between a pool's processes as functions, which print without their
 contents. A pool's child spec, the state of its processes and their message
 queues show no private key, authorization header, device token or
 notification body.
@@ -304,7 +305,7 @@ the first value the connection sent under each of `apns-id`,
 indexing.
 
 A dial that crashes is reported as `{kind, names}`: the tags, the exception
-module, the first stack frame and the call in what it crashed with. The
+module, the first stack frame and the call in the crash reason. The
 dial of a service account's token exchange is reported the same way. A
 credential source that crashes is reported as `{:exit, names}`, and its
 task logs a crash report with the terms the source crashed on. A
@@ -321,7 +322,7 @@ trace.
 `{:certificate, ssl_options}` as given, and logs the crash reports of its
 own processes.
 
-Options that are no keyword list, and an `:authentication` or
+Options that are not a keyword list, and an `:authentication` or
 `:transport_opts` value refused at start, raise `ArgumentError` with a
 message that leaves the value out. An FCM pool without a project raises
 `ArgumentError` too. A value NimbleOptions refuses raises
@@ -359,6 +360,6 @@ mix verify
 `mix comments`, `mix credo --strict`, Dialyzer and the tests.
 
 The tests exchange real HTTP/2 frames with `Columba.ScriptedServer`
-(`test/support`), a server whose every frame the test scripts, over
-cleartext and over TLS. `Columba.TokenEndpoint` serves the OAuth exchange and
+(`test/support`), a server whose frames the test scripts, over cleartext
+and over TLS. `Columba.TokenEndpoint` serves the OAuth exchange and
 `Columba.TestPKI` generates certificates.

@@ -335,7 +335,7 @@ defmodule Columba.AuthorizationTest do
     assert Authorization.fetch(context.registry, from_now(50)) == {:error, :down}
   end
 
-  test "fetch/2 returns the down error when the process exits under a waiting caller",
+  test "fetch/2 returns the down error when the process exits while a caller waits",
        context do
     %{registry: registry, config: config} = context
     started = start_supervised!({Authorization, config})
@@ -348,7 +348,7 @@ defmodule Columba.AuthorizationTest do
     assert Task.await(fetch) == {:error, :down}
   end
 
-  test "fetch/2 stops waiting one second after the deadline of a process that gives no answer",
+  test "fetch/2 stops waiting one second after the deadline when the process gives no answer",
        context do
     %{registry: registry, config: config} = context
     started = start_supervised!({Authorization, config})
@@ -378,7 +378,7 @@ defmodule Columba.AuthorizationTest do
     assert Task.await(fetch) == {:ok, "bearer first"}
   end
 
-  test "ignores a message it has no use for", context do
+  test "ignores an unexpected message", context do
     %{registry: registry, config: config} = context
     started = start_supervised!({Authorization, config})
     send(started, :stray)
@@ -486,7 +486,7 @@ defmodule Columba.AuthorizationTest do
       assert duration > 0
     end
 
-    test "reports each failed run with the failures in a row", context do
+    test "reports each failed run with the consecutive failure count", context do
       %{registry: registry, config: config, telemetry: telemetry} = context
       start_supervised!({Authorization, config})
 
@@ -513,7 +513,7 @@ defmodule Columba.AuthorizationTest do
       assert published(registry) == :error
     end
 
-    test "stays silent about expiry while a refreshed authorization is current", context do
+    test "emits no expired event while a refreshed authorization is current", context do
       %{registry: registry, config: config, telemetry: telemetry} = context
       start_supervised!({Authorization, config})
 

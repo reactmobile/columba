@@ -3,7 +3,7 @@ defmodule Columba.BackoffTest do
 
   alias Columba.Backoff
 
-  test "delay_ms/3 is zero for the first failure" do
+  test "delay_ms/3 is zero for zero or one failure" do
     assert Backoff.delay_ms(0, 100, 1_000) == 0
     assert Backoff.delay_ms(1, 100, 1_000) == 0
   end
@@ -24,7 +24,7 @@ defmodule Columba.BackoffTest do
     assert Enum.max(delays) <= 1_000
   end
 
-  test "wait_ms/2 is the named wait when nothing was waited before" do
+  test "wait_ms/2 is the given wait when the previous wait is zero" do
     assert Backoff.wait_ms(1_000, 0) == 1_000
     assert Backoff.wait_ms(0, 0) == 0
   end

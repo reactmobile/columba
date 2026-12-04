@@ -175,9 +175,8 @@ defmodule Columba.ScriptedServer do
   end
 
   @doc """
-  Returns what the TLS handshake of a served connection settled: the
-  application protocol and the client's certificate in DER, or `nil` for
-  a client without one.
+  Returns the negotiated application protocol and the client's DER-encoded
+  certificate (or `nil` when absent) for a served TLS connection.
   """
   @spec tls(peer()) :: %{protocol: String.t(), certificate: binary() | nil}
   def tls(peer), do: GenServer.call(peer, :tls)
@@ -203,7 +202,7 @@ defmodule Columba.ScriptedServer do
   def request(peer, timeout \\ 1_000), do: next(peer, :request, timeout)
 
   @doc """
-  Waits for the next frame of `kind` from the client and returns its detail.
+  Waits for the next `kind` event from the client and returns its detail.
   """
   @spec next(peer(), kind(), timeout()) :: term()
   def next(peer, kind, timeout \\ 1_000) do
@@ -217,7 +216,7 @@ defmodule Columba.ScriptedServer do
   end
 
   @doc """
-  Reports whether a frame of `kind` arrives from the client within `timeout`.
+  Reports whether a `kind` event arrives from the client within `timeout`.
   """
   @spec next?(peer(), kind(), timeout()) :: boolean()
   def next?(peer, kind, timeout \\ 100) do
@@ -261,7 +260,7 @@ defmodule Columba.ScriptedServer do
   def reset(peer, stream, error_code), do: GenServer.call(peer, {:reset, stream, error_code})
 
   @doc """
-  Sends PING with an 8 octet `opaque` value.
+  Sends PING with an 8-octet `opaque` value.
   """
   @spec ping(peer(), <<_::64>>) :: :ok | {:error, term()}
   def ping(peer, opaque), do: GenServer.call(peer, {:ping, opaque})
