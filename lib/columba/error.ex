@@ -48,15 +48,13 @@ defmodule Columba.Error do
   defexception [:class, :reason, :status, :detail, :retry_after_ms, :invalidated_at, :id]
 
   @impl Exception
-  def message(%__MODULE__{status: nil, detail: nil, class: class, reason: reason}) do
-    "#{class}: #{reason}"
-  end
-
-  def message(%__MODULE__{status: nil, class: class, reason: reason, detail: detail}) do
-    "#{class}: #{reason} (#{inspect(detail)})"
-  end
-
   def message(%__MODULE__{class: class, reason: reason, status: status, detail: detail}) do
-    "#{class}: #{reason} (HTTP #{status}, #{detail})"
+    "#{class}: #{reason}" <> particulars(status, detail)
   end
+
+  defp particulars(nil, nil), do: ""
+  defp particulars(nil, detail), do: " (#{inspect(detail)})"
+  defp particulars(status, nil), do: " (HTTP #{status})"
+  defp particulars(status, detail) when is_binary(detail), do: " (HTTP #{status}, #{detail})"
+  defp particulars(status, detail), do: " (HTTP #{status}, #{inspect(detail)})"
 end

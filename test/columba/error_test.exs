@@ -16,6 +16,23 @@ defmodule Columba.ErrorTest do
                "invalid_token: bad_device_token (HTTP 400, BadDeviceToken)"
     end
 
+    test "inspects a service detail that is no text" do
+      error = %Error{
+        class: :rejected,
+        reason: :invalid_argument,
+        status: 400,
+        detail: %{"a" => 1}
+      }
+
+      assert Exception.message(error) == ~s|rejected: invalid_argument (HTTP 400, %{"a" => 1})|
+    end
+
+    test "names the status alone when the service gave no detail" do
+      error = %Error{class: :unavailable, reason: :unrecognized, status: 502}
+
+      assert Exception.message(error) == "unavailable: unrecognized (HTTP 502)"
+    end
+
     test "names the class and reason alone when the service gave no verdict" do
       error = %Error{class: :unconfirmed, reason: :deadline}
 
