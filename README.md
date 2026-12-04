@@ -84,7 +84,8 @@ Both services take these.
 | `:source_timeout` | `10_000` | Milliseconds one run of the credential source may take. |
 | `:transport_opts` | `[]` | Socket options, passed to Mint. `nodelay: true` is set unless given. |
 
-`:ping_interval` and `:validate_after` take `:infinity`. Every duration is
+`:ping_interval` and `:validate_after` take `:infinity`. With
+`validate_after: 0` every request waits for a PING answer. Every duration is
 `4_294_967_295` milliseconds at most, the longest wait `receive` takes.
 
 Connections verify the server's certificate against the operating system's

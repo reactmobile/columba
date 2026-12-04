@@ -904,6 +904,29 @@ defmodule Columba.ConnectionTest do
     end
   end
 
+  describe "a connection with a validate_after of 0" do
+    test "pings before each request", context do
+      connection = start_connection(context, validate_after: 0)
+      peer = ScriptedServer.accept(context.listener)
+      _first = ScriptedServer.next(peer, :ping)
+      wait_until(fn -> state(connection) == :idle end)
+      :ok = ScriptedServer.auto_pong(peer, false)
+
+      for path <- ["/3/device/aa", "/3/device/bb"] do
+        call = async_request(connection, path)
+        opaque = ScriptedServer.next(peer, :ping)
+
+        refute ScriptedServer.next?(peer, :request, 100)
+
+        :ok = ScriptedServer.pong(peer, opaque)
+        request = ScriptedServer.request(peer)
+        :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+        assert {:ok, 200, [], ""} = Task.await(call)
+      end
+    end
+  end
+
   describe "keepalive" do
     test "pings a connection silent for ping_interval, again and again", context do
       _connection = start_connection(context, ping_interval: 60)
