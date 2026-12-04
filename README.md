@@ -121,7 +121,9 @@ end
 ```
 
 The other fields of `%Columba.APNS.Notification{}` set the request headers:
-`push_type`, `id`, `expiration`, `priority` and `collapse_id`.
+`push_type`, `id`, `expiration`, `priority` and `collapse_id`. A `nil` field
+leaves its header out. The device token is percent-encoded into the request
+path.
 
 An FCM message names its target and carries the remaining `Message` fields
 under their JSON names:
@@ -139,6 +141,11 @@ Columba.push(MyApp.FCM, message)
 
 Targets are `{:token, token}`, `{:fid, id}`, `{:topic, name}` and
 `{:condition, expression}`.
+
+A notification the pool's service has no request for returns
+`{:error, %Columba.Error{class: :rejected, reason: :invalid_notification}}`
+from `push/3` and `push_many/3`, and nothing is sent. The Results table
+lists what counts.
 
 `Columba.push_many/3` sends a list side by side and returns one result for
 each notification, in their order:
