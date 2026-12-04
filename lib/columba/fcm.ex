@@ -130,7 +130,7 @@ defmodule Columba.FCM do
 
   Answers `{:error, field}` for a field of another type than
   `t:Columba.FCM.Notification.t/0` gives it, and `{:error, :message}` for a
-  message that `Columba.Service.encode/1` has no JSON for.
+  message without a JSON encoding.
 
   Answers `{:error, nil}` for a term that is no `Columba.FCM.Notification`.
   """

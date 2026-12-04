@@ -152,8 +152,8 @@ defmodule Columba.APNS do
   The device token is percent-encoded into the path.
 
   Answers `{:error, field}` for a field of another type than
-  `t:Columba.APNS.Notification.t/0` gives it, and for a payload that
-  `Columba.Service.encode/1` has no JSON for.
+  `t:Columba.APNS.Notification.t/0` gives it, and for a payload without a
+  JSON encoding.
 
   Answers `{:error, nil}` for a term that is no `Columba.APNS.Notification`.
   """
