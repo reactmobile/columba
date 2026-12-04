@@ -9,6 +9,14 @@ defmodule Columba.ConnectionTest do
   alias Columba.TestPKI
 
   defp config(context, overrides) do
+    context
+    |> unsealed(overrides)
+    |> Map.update!(:transport_opts, &sealed/1)
+  end
+
+  defp sealed(socket), do: fn -> socket end
+
+  defp unsealed(context, overrides) do
     Map.merge(
       %{
         endpoint: {:http, "localhost", context.listener.port},
@@ -1046,6 +1054,21 @@ defmodule Columba.ConnectionTest do
     {_state, data} = :sys.get_state(connection)
 
     data
+  end
+
+  describe "the state of a connection" do
+    test "shows no socket option value", context do
+      endpoint = {:https, "localhost", context.listener.port}
+      socket = [password: "socket-marker"]
+      connection = start_connection(context, endpoint: endpoint, transport_opts: socket)
+
+      shown =
+        connection
+        |> :sys.get_state()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      refute shown =~ "socket-marker"
+    end
   end
 
   describe "telemetry" do

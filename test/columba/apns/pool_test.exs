@@ -127,11 +127,26 @@ defmodule Columba.APNS.PoolTest do
 
       assert config.authorization == nil
 
-      assert config.connection.transport_opts == [
+      assert config.connection.transport_opts.() == [
                nodelay: true,
                certfile: "/run/secrets/apns.pem",
                keyfile: "/run/secrets/apns.key"
              ]
+    end
+
+    test "keeps socket option values out of the spec's printed form", %{name: name} do
+      certificate =
+        {:certificate,
+         certfile: "/run/secrets/apns.pem",
+         keyfile: "/run/secrets/apns.key",
+         password: "key-file-password"}
+
+      shown =
+        [name: name, authentication: certificate]
+        |> APNS.child_spec()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      refute shown =~ "key-file-password"
     end
 
     test "refuses certificate authentication without a certificate", %{name: name} do
@@ -211,9 +226,12 @@ defmodule Columba.APNS.PoolTest do
       assert %{name: ^name, service: APNS, service_config: %{}, size: 2} = config
       assert %{source_timeout: 10_000} = config.authorization
 
-      assert config.connection == %{
+      {socket, tuning} = Map.pop!(config.connection, :transport_opts)
+
+      assert socket.() == [nodelay: true]
+
+      assert tuning == %{
                endpoint: {:https, "api.push.apple.com", 443},
-               transport_opts: [nodelay: true],
                connect_timeout: 10_000,
                backoff_min: 500,
                backoff_max: 30_000,
@@ -259,10 +277,10 @@ defmodule Columba.APNS.PoolTest do
                send_timeout: 1_200
              } = config.connection
 
-      assert Keyword.fetch!(config.connection.transport_opts, :nodelay) == false
+      socket = config.connection.transport_opts.()
 
-      assert Keyword.fetch!(config.connection.transport_opts, :cacertfile) ==
-               "/etc/ssl/certs/ca-certificates.crt"
+      assert Keyword.fetch!(socket, :nodelay) == false
+      assert Keyword.fetch!(socket, :cacertfile) == "/etc/ssl/certs/ca-certificates.crt"
     end
 
     test "the source signs a provider token with a fifty minute lifetime", %{opts: opts} do

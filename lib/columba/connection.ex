@@ -43,7 +43,7 @@ defmodule Columba.Connection do
           registry: Registry.registry(),
           slot: pos_integer(),
           tasks: Supervisor.supervisor(),
-          transport_opts: keyword(),
+          transport_opts: (-> keyword()),
           connect_timeout: pos_integer(),
           send_timeout: pos_integer(),
           backoff_min: pos_integer(),
@@ -378,11 +378,17 @@ defmodule Columba.Connection do
     end
   end
 
-  defp dial(%{endpoint: {scheme, host, port}} = config) do
+  defp dial(config) do
     owner = self()
 
+    Task.Supervisor.async_nolink(config.tasks, fn -> connect(config, owner) end)
+  end
+
+  defp connect(%{endpoint: {scheme, host, port}} = config, owner) do
+    socket = config.transport_opts.()
+
     transport_opts =
-      Keyword.merge(config.transport_opts,
+      Keyword.merge(socket,
         timeout: config.connect_timeout,
         send_timeout: config.send_timeout,
         send_timeout_close: true
@@ -391,12 +397,6 @@ defmodule Columba.Connection do
     client_settings = [enable_push: false]
     opts = [mode: :passive, transport_opts: transport_opts, client_settings: client_settings]
 
-    Task.Supervisor.async_nolink(config.tasks, fn ->
-      connect(scheme, host, port, opts, owner)
-    end)
-  end
-
-  defp connect(scheme, host, port, opts, owner) do
     with {:ok, mint} <- HTTP2.connect(scheme, host, port, opts) do
       HTTP2.controlling_process(mint, owner)
     end

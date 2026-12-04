@@ -52,7 +52,7 @@ defmodule ColumbaTest do
       size: size,
       connection: %{
         endpoint: {:http, "localhost", listener.port},
-        transport_opts: [],
+        transport_opts: fn -> [] end,
         connect_timeout: 1_000,
         backoff_min: 10,
         backoff_max: 100,

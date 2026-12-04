@@ -211,7 +211,7 @@ defmodule Columba.FCM.PoolTest do
       assert config.size == 2
       assert config.authorization.source_timeout == 10_000
       assert %{ping_interval: 60_000, validate_after: 10_000} = config.connection
-      assert config.connection.transport_opts == [nodelay: true]
+      assert config.connection.transport_opts.() == [nodelay: true]
     end
 
     test "refuses a source without a project", %{name: name} do

@@ -151,16 +151,18 @@ defmodule Columba.Options do
   def pool_config(opts, service) do
     given = Keyword.fetch!(opts, :transport_opts)
 
-    transport_opts =
+    socket =
       @base_transport_opts
       |> Keyword.merge(given)
       |> Keyword.merge(service.transport_opts)
 
+    # A function prints without the values it closes over. Child specs and
+    # process state appear in supervisor and crash reports.
     connection =
       opts
       |> Keyword.take(@connection_keys)
       |> Map.new()
-      |> Map.merge(%{endpoint: service.endpoint, transport_opts: transport_opts})
+      |> Map.merge(%{endpoint: service.endpoint, transport_opts: fn -> socket end})
 
     %{
       name: Keyword.fetch!(opts, :name),
