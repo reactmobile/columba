@@ -13,12 +13,17 @@ defmodule Columba.JWS do
   @doc """
   Decodes PEM text that contains one unencrypted private key: PKCS #8 or SEC 1
   for EC keys, PKCS #8 or PKCS #1 for RSA keys.
+
+  `:public_key` raises on text and DER it fails to parse, and the error
+  carries the text. Such a key answers `:error`.
   """
   @spec key(String.t()) :: {:ok, key()} | :error
   def key(pem) when is_binary(pem) do
     pem
     |> :public_key.pem_decode()
     |> decode()
+  rescue
+    _malformed -> :error
   end
 
   @doc """
@@ -50,13 +55,10 @@ defmodule Columba.JWS do
     signing_input <> "." <> signature
   end
 
-  # `:public_key.pem_entry_decode/1` raises on DER it fails to parse.
   defp decode([{_type, _der, :not_encrypted} = entry]) do
     entry
     |> :public_key.pem_entry_decode()
     |> private()
-  rescue
-    _malformed -> :error
   end
 
   defp decode(_entries), do: :error

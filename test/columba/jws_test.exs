@@ -34,6 +34,37 @@ defmodule Columba.JWSTest do
     |> JSON.decode!()
   end
 
+  defp mangled(pem, :unended) do
+    [kept, _end_line] = String.split(pem, "-----END", parts: 2)
+
+    kept
+  end
+
+  defp mangled(pem, :cut) do
+    kept = mangled(pem, :unended)
+    size = byte_size(kept) - 11
+
+    binary_part(kept, 0, size)
+  end
+
+  defp mangled(pem, :shortened) do
+    [begin_line, <<_first, rest::binary>>] = String.split(pem, "\n", parts: 2)
+
+    begin_line <> "\n" <> rest
+  end
+
+  defp mangled(pem, :starred) do
+    [begin_line, <<_first, rest::binary>>] = String.split(pem, "\n", parts: 2)
+
+    begin_line <> "\n*" <> rest
+  end
+
+  defp mangled(pem, :begun) do
+    [begin_line, _rest] = String.split(pem, "\n", parts: 2)
+
+    begin_line
+  end
+
   describe "sign/3 with ES256" do
     setup do
       %{key: :public_key.generate_key({:namedCurve, :secp256r1})}
@@ -145,6 +176,23 @@ defmodule Columba.JWSTest do
       pem = :public_key.pem_encode([entry, entry])
 
       assert JWS.key(pem) == :error
+    end
+
+    for {label, form} <- [
+          {"cut off before its END line", :unended},
+          {"cut off inside its body", :cut},
+          {"with a character removed from its body", :shortened},
+          {"with a character outside base64 in its body", :starred},
+          {"that is a BEGIN line alone", :begun}
+        ] do
+      test "returns an error for a key #{label}" do
+        key = :public_key.generate_key({:namedCurve, :secp256r1})
+        entry = :public_key.pem_entry_encode(:PrivateKeyInfo, key)
+        pem = :public_key.pem_encode([entry])
+        text = mangled(pem, unquote(form))
+
+        assert JWS.key(text) == :error
+      end
     end
   end
 

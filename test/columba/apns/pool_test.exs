@@ -432,6 +432,21 @@ defmodule Columba.APNS.PoolTest do
       refute inspect(error) =~ "BEGIN PRIVATE KEY"
     end
 
+    test "refuses a key cut off before its END line and keeps its text out", context do
+      %{name: name, pem: pem} = context
+      [cut, _end_line] = String.split(pem, "-----END", parts: 2)
+      [_begin_line, first_line | _lines] = String.split(cut, "\n")
+      token = {:token, key: cut, key_id: "ABC123DEFG", team_id: "DEF123GHIJ"}
+
+      {message, shown} = refusal(name: name, authentication: token)
+
+      assert message ==
+               "invalid value for :authentication option: " <>
+                 "expected :key to be the PEM text of an unencrypted P-256 private key"
+
+      refute shown =~ first_line
+    end
+
     test "refuses token authentication without a key ID or team ID", context do
       %{name: name, pem: pem} = context
 

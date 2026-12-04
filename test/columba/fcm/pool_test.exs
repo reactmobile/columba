@@ -50,6 +50,17 @@ defmodule Columba.FCM.PoolTest do
     config
   end
 
+  defp refusal(opts) do
+    FCM.child_spec(opts)
+
+    flunk("expected the options to be refused")
+  rescue
+    error in ArgumentError ->
+      shown = inspect({error, __STACKTRACE__}, limit: :infinity, printable_limit: :infinity)
+
+      {Exception.message(error), shown}
+  end
+
   defp notification do
     Notification.new({:token, "bk3RNwTe3H0:CI2k_HHwgIpoDKCIZvvDMExUdFQ3P1"}, %{
       "notification" => %{
@@ -252,6 +263,21 @@ defmodule Columba.FCM.PoolTest do
         end
 
       refute Exception.message(error) =~ "BEGIN PRIVATE KEY"
+    end
+
+    test "refuses a private key cut off before its END line and keeps its text out", context do
+      %{name: name, account: account} = context
+      [cut, _end_line] = String.split(account["private_key"], "-----END", parts: 2)
+      [_begin_line, first_line | _lines] = String.split(cut, "\n")
+      cut_off = Map.put(account, "private_key", cut)
+
+      {message, shown} = refusal(name: name, authentication: {:service_account, cut_off})
+
+      assert message ==
+               "invalid value for :authentication option: " <>
+                 "expected private_key to be the PEM text of an unencrypted RSA private key"
+
+      refute shown =~ first_line
     end
 
     test "refuses JSON text that is no object", %{name: name} do
