@@ -353,6 +353,34 @@ defmodule Columba.APNS.PoolTest do
       end
     end
 
+    for option <- [
+          :source_timeout,
+          :connect_timeout,
+          :send_timeout,
+          :backoff_min,
+          :backoff_max,
+          :drain_timeout,
+          :ping_timeout,
+          :ping_interval
+        ] do
+      test "refuses a #{option} of 0", %{opts: opts} do
+        tuned = Keyword.put(opts, unquote(option), 0)
+
+        assert_raise NimbleOptions.ValidationError,
+                     ~r/invalid value for :#{unquote(option)} option: expected .*from 1 to/,
+                     fn -> APNS.child_spec(tuned) end
+      end
+    end
+
+    test "takes a validate_after of 0", %{opts: opts} do
+      config =
+        opts
+        |> Keyword.put(:validate_after, 0)
+        |> pool_config()
+
+      assert config.connection.validate_after == 0
+    end
+
     test "the source signs a provider token with a fifty minute lifetime", %{opts: opts} do
       assert {:ok, "bearer " <> token, 3_000_000} = pool_config(opts).authorization.source.()
       assert [_header, _claims, _signature] = String.split(token, ".")

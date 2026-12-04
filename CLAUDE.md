@@ -100,7 +100,8 @@ Internal modules are `@moduledoc false`. Their roles:
   in `Columba.Options`, `Connection.config()`, the hand-built configs in
   `connection_test.exs`, `pool_test.exs` and `columba_test.exs`, the defaults
   assertion in `apns/pool_test.exs`, and the README table. A duration option
-  takes the `duration` or `silence` validator of `Columba.Options`.
+  takes the `duration`, `interval` or `silence` validator of
+  `Columba.Options`.
 - `transport_opts` in a hand-built config is a zero-arity function. The
   `config/2` helper of `connection_test.exs` wraps the keyword it is given.
 - `Columba.RaisingService` (`test/support`) raises for a notification whose

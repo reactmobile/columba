@@ -50,7 +50,7 @@ defmodule Columba.Connection do
           backoff_max: pos_integer(),
           drain_timeout: pos_integer(),
           ping_timeout: pos_integer(),
-          ping_interval: timeout(),
+          ping_interval: pos_integer() | :infinity,
           validate_after: timeout(),
           max_consecutive_timeouts: pos_integer()
         }

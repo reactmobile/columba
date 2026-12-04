@@ -89,8 +89,8 @@ defmodule Columba.Options do
       """
     ],
     ping_interval: [
-      type: {:custom, __MODULE__, :silence, []},
-      type_doc: "`t:timeout/0`",
+      type: {:custom, __MODULE__, :interval, []},
+      type_doc: "`t:pos_integer/0` or `:infinity`",
       default: 60_000,
       doc: """
       How long a connection receives nothing before it sends a PING, in
@@ -182,6 +182,22 @@ defmodule Columba.Options do
   def silence(other) do
     {:error,
      "expected :infinity or an integer from 0 to #{@longest_wait_ms}, got: #{inspect(other)}"}
+  end
+
+  @doc """
+  Validates the interval between unprompted PINGs: `:infinity`, or
+  milliseconds from 1 to the longest wait.
+  """
+  @spec interval(term()) :: {:ok, pos_integer() | :infinity} | {:error, String.t()}
+  def interval(:infinity), do: {:ok, :infinity}
+
+  def interval(value) when is_integer(value) and value in 1..@longest_wait_ms do
+    {:ok, value}
+  end
+
+  def interval(other) do
+    {:error,
+     "expected :infinity or an integer from 1 to #{@longest_wait_ms}, got: #{inspect(other)}"}
   end
 
   @doc """
