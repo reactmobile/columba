@@ -258,7 +258,7 @@ defmodule Columba.APNS do
   end
 
   defp pool_config(opts) do
-    opts = NimbleOptions.validate!(opts, @schema)
+    opts = Options.validate!(opts, @schema)
     environment = Keyword.fetch!(opts, :environment)
     host = Map.fetch!(@hosts, environment)
     endpoint = Keyword.get(opts, :endpoint, {:https, host, 443})

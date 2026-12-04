@@ -82,7 +82,7 @@ Both services take these.
 | `:backoff_min` | `500` | Ceiling of the wait before the second dial in a row, in milliseconds. It doubles with each further failure. |
 | `:backoff_max` | `30_000` | Largest ceiling of that wait. |
 | `:source_timeout` | `10_000` | Milliseconds one run of the credential source may take. |
-| `:transport_opts` | `[]` | Socket options, passed to Mint. `nodelay: true` is set unless given. |
+| `:transport_opts` | `[]` | Socket options, passed to Mint. `nodelay: true` is set unless given. A `{type, der}` key whose DER fails to decode as `type` raises `ArgumentError` at start. |
 
 `:ping_interval` and `:validate_after` take `:infinity`. With
 `validate_after: 0` every request waits for a PING answer. Every duration is

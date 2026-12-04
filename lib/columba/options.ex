@@ -2,6 +2,7 @@ defmodule Columba.Options do
   @moduledoc false
 
   alias Columba.Authorization
+  alias Columba.Dial
   alias Columba.Pool
 
   @connection_keys [
@@ -119,11 +120,15 @@ defmodule Columba.Options do
       """
     ],
     transport_opts: [
-      type: :keyword_list,
+      type: :any,
+      type_doc: "`t:keyword/0`",
       default: [],
       doc: """
       Options for the socket, as `Mint.HTTP2.connect/4` takes them under
       `:transport_opts`. `nodelay: true` is set unless given here.
+
+      A value that is no keyword list raises `ArgumentError` at start, and
+      so does a `{type, der}` key whose DER fails to decode as `type`.
       """
     ]
   ]
@@ -146,6 +151,36 @@ defmodule Columba.Options do
   """
   @spec tuning() :: keyword()
   def tuning, do: @tuning
+
+  @doc """
+  Validates a service's options against its schema, then the socket
+  options.
+
+  `NimbleOptions.ValidationError` keeps the value it refuses, and socket
+  options can contain a private key. Their errors are `ArgumentError`s
+  with fixed messages.
+  """
+  @spec validate!(keyword(), NimbleOptions.t()) :: keyword()
+  def validate!(opts, schema) do
+    validated = NimbleOptions.validate!(opts, schema)
+    transport_opts = Keyword.fetch!(validated, :transport_opts)
+    keyword? = Keyword.keyword?(transport_opts)
+    decode? = Dial.keys_decode?(transport_opts)
+
+    admit(keyword?, decode?, validated)
+  end
+
+  defp admit(true, true, validated), do: validated
+  defp admit(false, _decode?, _validated), do: refuse("expected a keyword list")
+
+  defp admit(true, false, _validated) do
+    refuse("expected the DER under :key to decode as its type")
+  end
+
+  @spec refuse(String.t()) :: no_return()
+  defp refuse(expectation) do
+    raise ArgumentError, "invalid value for :transport_opts option: " <> expectation
+  end
 
   @doc """
   Validates an endpoint option.

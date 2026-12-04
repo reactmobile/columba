@@ -279,5 +279,28 @@ defmodule Columba.FCM.PoolTest do
         FCM.child_spec(name: name, project: "myproject-b5ae1")
       end
     end
+
+    test "refuses transport_opts that are no keyword list and keeps them out", %{opts: opts} do
+      tuned = Keyword.put(opts, :transport_opts, [{"password", "key-marker"}])
+
+      error = assert_raise ArgumentError, fn -> FCM.child_spec(tuned) end
+
+      assert Exception.message(error) ==
+               "invalid value for :transport_opts option: expected a keyword list"
+
+      refute inspect(error) =~ "key-marker"
+    end
+
+    test "refuses a transport_opts key whose DER is of another type", %{opts: opts} do
+      pki = TestPKI.generate()
+      {:ECPrivateKey, der} = pki.client[:key]
+      tuned = Keyword.put(opts, :transport_opts, key: {:PrivateKeyInfo, der})
+
+      error = assert_raise ArgumentError, fn -> FCM.child_spec(tuned) end
+
+      assert Exception.message(error) ==
+               "invalid value for :transport_opts option: " <>
+                 "expected the DER under :key to decode as its type"
+    end
   end
 end

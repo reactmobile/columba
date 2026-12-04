@@ -491,6 +491,45 @@ defmodule Columba.APNS.PoolTest do
       end
     end
 
+    for {label, transport_opts} <- [
+          {"with a string key", [{"password", "key-marker"}]},
+          {"with a stray term", [{:password, "key-marker"}, :inet6]},
+          {"with an improper tail", [{:password, "key-marker"} | :inet6]},
+          {"given as a map", %{password: "key-marker"}}
+        ] do
+      test "refuses transport_opts #{label} and keeps them out", %{opts: opts} do
+        tuned = Keyword.put(opts, :transport_opts, unquote(Macro.escape(transport_opts)))
+
+        {message, shown} = refusal(tuned)
+
+        assert message == "invalid value for :transport_opts option: expected a keyword list"
+        refute shown =~ "key-marker"
+      end
+    end
+
+    test "refuses a transport_opts key whose DER is of another type", %{opts: opts} do
+      pki = TestPKI.generate()
+      {:ECPrivateKey, der} = pki.client[:key]
+      transport_opts = [cert: pki.client[:cert], key: {:RSAPrivateKey, der}]
+      tuned = Keyword.put(opts, :transport_opts, transport_opts)
+
+      {message, shown} = refusal(tuned)
+
+      assert message ==
+               "invalid value for :transport_opts option: " <>
+                 "expected the DER under :key to decode as its type"
+
+      refute shown =~ "RSAPrivateKey"
+    end
+
+    test "takes a transport_opts key whose DER decodes as its type", %{opts: opts} do
+      pki = TestPKI.generate()
+      tuned = Keyword.put(opts, :transport_opts, pki.client)
+      socket = pool_config(tuned).connection.transport_opts.()
+
+      assert Keyword.fetch!(socket, :key) == pki.client[:key]
+    end
+
     test "refuses token fields with an improper tail after the key alone", context do
       %{name: name, pem: pem} = context
 

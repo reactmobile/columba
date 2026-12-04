@@ -30,7 +30,7 @@ Internal modules are `@moduledoc false`. Their roles:
 | `Columba.Router` | picks a connection from the registry entries |
 | `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
 | `Columba.Service` | behaviour (`request/2`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement, and `encode/1` for their JSON bodies |
-| `Columba.Options` | tuning schema shared by both services, and the pool config they build |
+| `Columba.Options` | tuning schema shared by both services, `validate!/2` for a service's options, and the pool config they build |
 | `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial`, `Columba.FieldValue` | pure functions |
 
 ## Invariants
@@ -131,8 +131,11 @@ Internal modules are `@moduledoc false`. Their roles:
   the process exits with a SASL crash report and logs no terminate report.
 - `receive` waits `0xFFFFFFFF` ms at most and raises `:timeout_value` past
   it. The `:timeout` of a push and the duration options stay under it.
-- NimbleOptions redacts no nested value. Credential options are `type: :any`,
-  validated in the service module, with messages that leave the value out.
+- `NimbleOptions.ValidationError` keeps the refused value in its `:value`
+  field, under `redact: true` as well. `:authentication` and
+  `:transport_opts` are `type: :any`. The service module validates the
+  first and `Columba.Options.validate!/2` the second, and both raise
+  `ArgumentError` with a fixed message.
 - `:public_key.pkix_test_data/1` needs `digest: :sha256`.
 - `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
   and a key file with its decoded entries. `Columba.Dial.reason/1` reports
@@ -141,7 +144,8 @@ Internal modules are `@moduledoc false`. Their roles:
   inline key that fails to decode as its type, they include key bytes. The
   dial task catches every crash and answers `Columba.Dial.crash/3`: the
   kind and the names in the reason. `Columba.Dial.keys_decode?/1` runs the
-  same decode on the `{:certificate, …}` options at pool start.
+  same decode on the `{:certificate, …}` options and on `:transport_opts`
+  at pool start.
 - HPAX raises for a header name or value that is no string, inside the
   process that calls `Mint.HTTP2.request/5`. `Connection.request/4` checks
   both in the caller and answers `:rejected`.

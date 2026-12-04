@@ -201,7 +201,7 @@ defmodule Columba.FCM do
   end
 
   defp pool_config(opts) do
-    opts = NimbleOptions.validate!(opts, @schema)
+    opts = Options.validate!(opts, @schema)
     endpoint = Keyword.fetch!(opts, :endpoint)
     exchange_opts = Keyword.take(opts, [:source_timeout, :transport_opts])
 
