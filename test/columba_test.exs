@@ -113,7 +113,7 @@ defmodule ColumbaTest do
     end
 
     @tag size: 2
-    test "posts again on another connection when the first never sent it", %{pool: pool} do
+    test "posts again on another connection when the first stream is refused", %{pool: pool} do
       push = Task.async(fn -> Columba.push(pool, notification()) end)
       {refusing, refused} = next_request()
       :ok = ScriptedServer.reset(refusing, refused.stream, :refused_stream)
@@ -126,7 +126,7 @@ defmodule ColumbaTest do
     end
 
     @tag accept: [auto_pong: false]
-    test "returns unavailable when nothing was sent by the timeout", %{pool: pool} do
+    test "returns unavailable when nothing is sent by the timeout", %{pool: pool} do
       assert {:error, %Error{class: :unavailable, reason: :deadline, status: nil}} =
                Columba.push(pool, notification(), timeout: 150)
 
@@ -172,7 +172,7 @@ defmodule ColumbaTest do
       assert Task.await(push) == {:ok, %Receipt{id: "id-2"}}
     end
 
-    test "with delivery: :at_least_once returns unconfirmed when a sent request is never posted again",
+    test "with delivery: :at_least_once returns unconfirmed when a sent request is not retried",
          %{pool: pool} do
       push =
         Task.async(fn ->
@@ -199,7 +199,7 @@ defmodule ColumbaTest do
               }} = Columba.push(pool, notification())
     end
 
-    test "returns rejected for a header field that is no string and posts nothing",
+    test "returns rejected for a header field that is not a string and posts nothing",
          %{pool: pool} do
       malformed = %{notification() | collapse_id: 42}
 
@@ -229,7 +229,7 @@ defmodule ColumbaTest do
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
-    test "returns rejected for a field of another type and posts nothing", %{pool: pool} do
+    test "returns rejected for a field with an invalid type and posts nothing", %{pool: pool} do
       malformed = %{notification() | device_token: nil}
 
       assert Columba.push(pool, malformed) ==
@@ -258,7 +258,7 @@ defmodule ColumbaTest do
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
-    test "returns an unavailable verdict that names no wait", %{pool: pool} do
+    test "returns an unavailable verdict with no retry delay", %{pool: pool} do
       push = Task.async(fn -> Columba.push(pool, notification()) end)
       {peer, request} = next_request()
 
@@ -272,11 +272,11 @@ defmodule ColumbaTest do
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
-    test "raises for a pool that was never started" do
+    test "raises for an unstarted pool" do
       assert_raise ArgumentError, fn -> Columba.push(ColumbaTest.NeverStarted, notification()) end
     end
 
-    test "raises for an option it has no use for and posts nothing", %{pool: pool} do
+    test "raises for an unknown option and posts nothing", %{pool: pool} do
       assert_raise NimbleOptions.ValidationError, ~r/unknown options \[:time_out\]/, fn ->
         Columba.push(pool, notification(), time_out: 5_000, timeout: 100)
       end
@@ -292,7 +292,7 @@ defmodule ColumbaTest do
       end
     end
 
-    test "raises for a timeout longer than receive waits and posts nothing", %{pool: pool} do
+    test "raises for a timeout above the receive limit and posts nothing", %{pool: pool} do
       assert_raise NimbleOptions.ValidationError, ~r/invalid value for :timeout option/, fn ->
         Columba.push(pool, notification(), timeout: 4_294_967_296)
       end
@@ -306,7 +306,7 @@ defmodule ColumbaTest do
                    fn -> Columba.push(pool, notification(), attempt_timeout: 0, timeout: 100) end
     end
 
-    test "raises for a delivery mode outside the two", %{pool: pool} do
+    test "raises for an invalid delivery mode", %{pool: pool} do
       assert_raise NimbleOptions.ValidationError, ~r/invalid value for :delivery option/, fn ->
         Columba.push(pool, notification(), delivery: :exactly_once, timeout: 100)
       end
@@ -400,13 +400,13 @@ defmodule ColumbaTest do
       refute log =~ "marker"
     end
 
-    test "raises for a pool that was never started" do
+    test "raises for an unstarted pool" do
       assert_raise ArgumentError, fn ->
         Columba.push_many(ColumbaTest.NeverStarted, [notification()])
       end
     end
 
-    test "raises for a timeout longer than receive waits and posts nothing", %{pool: pool} do
+    test "raises for a timeout above the receive limit and posts nothing", %{pool: pool} do
       assert_raise NimbleOptions.ValidationError, ~r/invalid value for :timeout option/, fn ->
         Columba.push_many(pool, [notification()], timeout: 4_294_967_296)
       end
@@ -420,7 +420,7 @@ defmodule ColumbaTest do
                    fn -> Columba.push_many(pool, [notification()], max_concurrency: 0) end
     end
 
-    test "raises for an option it has no use for", %{pool: pool} do
+    test "raises for an unknown option", %{pool: pool} do
       assert_raise NimbleOptions.ValidationError, ~r/unknown options \[:time_out\]/, fn ->
         Columba.push_many(pool, [notification()], time_out: 5_000, timeout: 100)
       end
@@ -476,7 +476,7 @@ defmodule ColumbaTest do
     end
 
     @tag accept: [auto_pong: false]
-    test "the stop event of a push that nothing sent names its class", context do
+    test "the stop event of an unsent push reports its error class", context do
       %{pool: pool, telemetry: telemetry} = context
 
       assert {:error, %Error{class: :unavailable} = error} =
@@ -488,7 +488,7 @@ defmodule ColumbaTest do
       assert attempts >= 1
     end
 
-    test "the stop event of a malformed notification counts no round", context do
+    test "the stop event of a malformed notification counts zero attempts", context do
       %{pool: pool, telemetry: telemetry} = context
       malformed = %{notification() | device_token: nil}
 
@@ -603,7 +603,7 @@ defmodule ColumbaTest do
     end
 
     @tag size: 2
-    test "posts again on another connection after the wait an unavailable verdict names",
+    test "posts again on another connection after the retry delay of an unavailable verdict",
          %{fcm: pool} do
       push = Task.async(fn -> Columba.push(pool, fcm_notification()) end)
       {refusing, refused} = next_request()
@@ -628,7 +628,7 @@ defmodule ColumbaTest do
       assert Task.await(push) == {:ok, %Receipt{id: @fcm_name}}
     end
 
-    test "returns the unavailable verdict when its wait outlasts the timeout", %{fcm: pool} do
+    test "returns the unavailable verdict when the delay exceeds the timeout", %{fcm: pool} do
       push = Task.async(fn -> Columba.push(pool, fcm_notification(), timeout: 500) end)
       {peer, request} = next_request()
 
@@ -652,7 +652,7 @@ defmodule ColumbaTest do
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
-    test "waits at least twice the previous wait before a further post", %{fcm: pool} do
+    test "waits at least twice the previous delay before retrying", %{fcm: pool} do
       push = Task.async(fn -> Columba.push(pool, fcm_notification(), timeout: 1_800) end)
       {peer, first} = next_request()
       posted_at = System.monotonic_time(:millisecond)

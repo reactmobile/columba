@@ -7,9 +7,12 @@ defmodule Columba.Backoff do
   Returns how long to wait before the attempt that follows `failures`
   consecutive failures, in milliseconds.
 
-  The first failure is followed at once. Each further failure doubles a
-  ceiling that starts at `shortest` and stops at `longest`, and the wait is
-  drawn from the upper half of that ceiling.
+  Returns `0` for `failures <= 1`. At `2` failures, a ceiling begins at
+  `shortest`, doubles on each further failure (at most 16 times), and caps at
+  `longest`.
+
+  The wait is chosen uniformly from half that ceiling (rounded down) to the
+  ceiling, inclusive.
   """
   @spec delay_ms(non_neg_integer(), pos_integer(), pos_integer()) :: non_neg_integer()
   def delay_ms(failures, _shortest, _longest) when failures <= 1, do: 0
@@ -34,7 +37,8 @@ defmodule Columba.Backoff do
   def wait_ms(named, previous), do: max(named, 2 * previous)
 
   @doc """
-  Lengthens `wait` by a random share of up to a quarter.
+  Returns `wait` plus a random integer from `0` to a quarter of `wait`
+  (rounded down), in milliseconds.
   """
   @spec jitter_ms(non_neg_integer()) :: non_neg_integer()
   def jitter_ms(wait) do

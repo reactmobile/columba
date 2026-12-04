@@ -95,7 +95,7 @@ defmodule Columba.ConnectionTest do
       assert Task.await(call) == {:ok, 200, [{"apns-id", "id-1"}], ""}
     end
 
-    test "serves a request after a message it has no use for", context do
+    test "serves a request after an unexpected message", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener)
       wait_until(fn -> state(connection) == :ready end)
@@ -154,8 +154,8 @@ defmodule Columba.ConnectionTest do
     end
   end
 
-  describe "a request with a header value that is no string" do
-    test "is answered rejected and leaves the requests in flight", context do
+  describe "a request with a non-string header value" do
+    test "is answered rejected and leaves in-flight requests intact", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener)
       innocent = async_request(connection, "/3/device/aa")
@@ -281,7 +281,7 @@ defmodule Columba.ConnectionTest do
       assert Task.await(call) == {:error, :unconfirmed, {:connection_down, :killed}}
     end
 
-    test "answers not_sent when the connection had exited before the request", context do
+    test "answers not_sent when the connection exited before the request", context do
       connection = start_connection(context)
       :ok = stop_supervised!({Connection, 1})
       deadline = from_now(1_000)
@@ -949,7 +949,7 @@ defmodule Columba.ConnectionTest do
   end
 
   describe "keepalive" do
-    test "pings a connection silent for ping_interval, again and again", context do
+    test "pings a connection silent for ping_interval repeatedly", context do
       _connection = start_connection(context, ping_interval: 60)
       peer = ScriptedServer.accept(context.listener)
 
@@ -992,7 +992,7 @@ defmodule Columba.ConnectionTest do
       assert {:ok, 200, [], ""} = Task.await(call)
     end
 
-    test "start over after a completed response", context do
+    test "reset the count after a completed response", context do
       connection = start_connection(context, max_consecutive_timeouts: 2)
       peer = ScriptedServer.accept(context.listener)
 
@@ -1061,7 +1061,7 @@ defmodule Columba.ConnectionTest do
       wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1}} end)
     end
 
-    test "follows a capacity the server raises", context do
+    test "updates when the server raises stream capacity", context do
       connection = start_connection(context)
       peer = ScriptedServer.accept(context.listener, settings: [max_concurrent_streams: 1])
       wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1}} end)
@@ -1071,7 +1071,7 @@ defmodule Columba.ConnectionTest do
       wait_until(fn -> entry(context, 1) == {connection, {:ready, 0, 1_000}} end)
     end
 
-    test "shows a connection without a socket as connecting or backing off", context do
+    test "shows a connection waiting to redial as backoff", context do
       :ok = :gen_tcp.close(context.listener.socket)
       connection = start_connection(context, backoff_min: 500, backoff_max: 500)
 

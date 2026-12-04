@@ -55,7 +55,7 @@ defmodule Columba.PoolTest do
     assert Enum.sort(ready(name)) == Enum.sort(for slot <- 1..3, do: slot(name, slot))
   end
 
-  test "config/1 returns the pool's service", %{name: name, config: config} do
+  test "config/1 returns service config without authorization", %{name: name, config: config} do
     start_supervised!({Pool, config})
 
     assert Pool.config(name) == %{
@@ -78,7 +78,7 @@ defmodule Columba.PoolTest do
     wait_until(fn -> Authorization.current(name) == {:ok, "bearer from-source"} end)
   end
 
-  test "replaces a crashed authorization process and leaves the connections", context do
+  test "replaces a crashed authorization process and leaves the connections running", context do
     %{listener: listener, name: name, config: config} = context
     source = fn -> {:ok, "bearer from-source", 60_000} end
     authorization = %{source: source, source_timeout: 1_000}
@@ -100,11 +100,11 @@ defmodule Columba.PoolTest do
     assert Enum.sort(ready(name)) == connections
   end
 
-  test "config/1 raises for a pool that was never started" do
+  test "config/1 raises for an unstarted pool" do
     assert_raise ArgumentError, fn -> Pool.config(Columba.PoolTest.NeverStarted) end
   end
 
-  test "replaces a crashed connection in its slot and leaves the others", context do
+  test "replaces a crashed connection in its slot and leaves the others running", context do
     %{listener: listener, name: name, config: config} = context
     start_supervised!({Pool, config})
     for _slot <- 1..3, do: ScriptedServer.accept(listener)
@@ -120,7 +120,7 @@ defmodule Columba.PoolTest do
     assert slot(name, 3) == third
   end
 
-  test "restarts its connections when the registry dies", context do
+  test "restarts its connections when the registry crashes", context do
     %{listener: listener, name: name, config: config} = context
     start_supervised!({Pool, config})
     for _slot <- 1..3, do: ScriptedServer.accept(listener)
@@ -138,7 +138,7 @@ defmodule Columba.PoolTest do
     assert Enum.all?(ready(name), &(&1 not in before))
   end
 
-  test "two pools run side by side under one supervisor", context do
+  test "two pools run under one supervisor", context do
     %{listener: listener, name: name, config: config} = context
     other = Module.concat(name, Other)
 

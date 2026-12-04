@@ -74,11 +74,10 @@ defmodule Columba.APNS do
           provider tokens. `:key` is the text of the `.p8` file, `:key_id`
           the key's identifier and `:team_id` the developer team's
           identifier.
-        * `{:certificate, ssl_options}` presents a TLS client certificate.
-          `ssl_options` names it the way `:ssl` takes it: `:certfile` and
-          `:keyfile`, `:cert` and `:key`, or `:certs_keys`. PEM files go
-          under `:certfile` and `:keyfile`. `:cert` takes one DER
-          certificate or a list of them, and `:key` takes `{type, der}`.
+        * `{:certificate, ssl_options}` presents a TLS client certificate
+          using `:ssl` options: `:certfile` and `:keyfile` for PEM files,
+          `:cert` (one DER certificate or a list) and `:key` (`{type, der}`
+          or a map), or `:certs_keys`.
 
       A `{type, der}` key whose DER fails to decode as `type` raises
       `ArgumentError` at start.
@@ -161,26 +160,24 @@ defmodule Columba.APNS do
   end
 
   @doc """
-  Builds the request for one notification. On a token connection the push
-  adds the `bearer` provider token header to it.
+  Builds the request for one notification. With `:token` authentication
+  the push adds the `bearer` provider token header to it.
 
   The device token is percent-encoded into the path.
 
-  Answers `{:error, field}` for:
+  Expects a `Columba.APNS.Notification` with:
 
-    * a field the struct lacks
-    * a `device_token` that is no binary
-    * a `payload` that is no map, or has no JSON encoding
-    * a `push_type` that is no atom
-    * an `id`, `topic` or `collapse_id` that is neither `nil` nor a string
-    * an `expiration` or `priority` that is neither `nil` nor an integer
-    * a header field with a NUL, LF or CR in it, or with a space or tab at
-      either end, which RFC 9113 section 8.2.1 excludes from a field value
+    * a binary `device_token`
+    * a JSON-encodable map `payload`
+    * an atom `push_type`
+    * `id`, `topic` and `collapse_id` set to `nil` or a string
+    * `expiration` and `priority` set to `nil` or an integer
+    * header field values free of NUL, LF, CR, and leading or trailing
+      spaces or tabs (RFC 9113 section 8.2.1)
 
-  A field of the right type goes to APNs as given, and APNs answers for
-  it.
-
-  Answers `{:error, nil}` for a term that is no `Columba.APNS.Notification`.
+  Returns `{:error, field}` when a field is missing or fails these checks,
+  and `{:error, nil}` for any other input. Fields of the right type go to
+  APNs as given, and APNs validates them.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, _config) do
@@ -249,7 +246,7 @@ defmodule Columba.APNS do
   @doc """
   Reads an APNs response as a receipt or an error.
 
-  Reason strings and the 15 minute wait on a 5XX follow Apple's "Handling
+  Reason strings and the 15-minute wait on a 5XX follow Apple's "Handling
   notification responses from APNs".
   """
   @impl Columba.Service

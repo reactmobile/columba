@@ -68,7 +68,7 @@ defmodule Columba.Options do
       default: 30_000,
       doc: """
       The largest ceiling of the wait between dials, in milliseconds. The
-      failures in a row start over once a connection stays up this long.
+      count of failures in a row resets once a connection stays up this long.
       """
     ],
     drain_timeout: [
@@ -127,7 +127,7 @@ defmodule Columba.Options do
       Options for the socket, as `Mint.HTTP2.connect/4` takes them under
       `:transport_opts`. `nodelay: true` is set unless given here.
 
-      A value that is no keyword list raises `ArgumentError` at start, and
+      A value other than a keyword list raises `ArgumentError` at start, and
       so does a `{type, der}` key whose DER fails to decode as `type`.
       """
     ]
@@ -157,12 +157,12 @@ defmodule Columba.Options do
   options.
 
   `NimbleOptions.ValidationError` keeps the value it refuses, and socket
-  options can contain a private key. Their errors are `ArgumentError`s
-  with fixed messages.
+  options can contain a private key. Invalid socket options raise
+  `ArgumentError` with a fixed message.
 
-  Options that are no keyword list raise `ArgumentError` with a fixed
-  message as well. `NimbleOptions` and `Keyword` raise for them with the
-  options in the error.
+  Options other than a keyword list also raise `ArgumentError` with a
+  fixed message. `NimbleOptions` and `Keyword` include the options in
+  errors raised for such input.
   """
   @spec validate!(keyword(), NimbleOptions.t()) :: keyword()
   def validate!(opts, schema) do

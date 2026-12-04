@@ -130,7 +130,7 @@ defmodule Columba.APNS.PoolTest do
   end
 
   describe "child_spec/1" do
-    test "certificate authentication adds its options to the socket's", %{name: name} do
+    test "adds certificate authentication options to transport_opts", %{name: name} do
       certificate =
         {:certificate, certfile: "/run/secrets/apns.pem", keyfile: "/run/secrets/apns.key"}
 
@@ -193,7 +193,7 @@ defmodule Columba.APNS.PoolTest do
       refute Exception.message(error) =~ "BEGIN CERTIFICATE"
     end
 
-    test "refuses PEM text among a list under :cert", %{name: name} do
+    test "refuses PEM text in a list under :cert", %{name: name} do
       certificate = :public_key.pem_encode([{:Certificate, "certificate bytes", :not_encrypted}])
       authentication = {:certificate, cert: [<<48, 3, 1, 1, 0>>, certificate], keyfile: "key.pem"}
 
@@ -249,7 +249,7 @@ defmodule Columba.APNS.PoolTest do
                  "expected the DER under :key to decode as its type"
     end
 
-    test "refuses a key of another type among :certs_keys", %{name: name} do
+    test "refuses a key of another type in :certs_keys", %{name: name} do
       pki = TestPKI.generate()
       {:ECPrivateKey, der} = pki.client[:key]
       pair = %{cert: pki.client[:cert], key: {:RSAPrivateKey, der}}
@@ -291,7 +291,7 @@ defmodule Columba.APNS.PoolTest do
       assert config.connection.endpoint == {:https, "api.sandbox.push.apple.com", 443}
     end
 
-    test "endpoint replaces the environment's host", %{opts: opts} do
+    test "endpoint overrides the environment default", %{opts: opts} do
       config =
         opts
         |> Keyword.put(:endpoint, {:https, "api.push.apple.com", 2197})
@@ -374,7 +374,7 @@ defmodule Columba.APNS.PoolTest do
           :ping_interval,
           :validate_after
         ] do
-      test "refuses a #{option} longer than receive waits", %{opts: opts} do
+      test "refuses a #{option} above the receive timeout limit", %{opts: opts} do
         tuned = Keyword.put(opts, unquote(option), 4_294_967_296)
 
         assert_raise NimbleOptions.ValidationError,
@@ -402,7 +402,7 @@ defmodule Columba.APNS.PoolTest do
       end
     end
 
-    test "takes a validate_after of 0", %{opts: opts} do
+    test "accepts a validate_after of 0", %{opts: opts} do
       config =
         opts
         |> Keyword.put(:validate_after, 0)
@@ -411,7 +411,7 @@ defmodule Columba.APNS.PoolTest do
       assert config.connection.validate_after == 0
     end
 
-    test "the source signs a provider token with a fifty minute lifetime", %{opts: opts} do
+    test "the source signs a provider token with a 50-minute lifetime", %{opts: opts} do
       assert {:ok, "bearer " <> token, 3_000_000} = pool_config(opts).authorization.source.()
       assert [_header, _claims, _signature] = String.split(token, ".")
     end
@@ -446,7 +446,7 @@ defmodule Columba.APNS.PoolTest do
       end
     end
 
-    test "refuses a key that is no P-256 private key and keeps it out of the message", context do
+    test "refuses a non-P-256 private key and keeps it out of the message", context do
       %{name: name} = context
       rsa = :public_key.generate_key({:rsa, 2048, 65_537})
       entry = :public_key.pem_entry_encode(:PrivateKeyInfo, rsa)
@@ -485,7 +485,7 @@ defmodule Columba.APNS.PoolTest do
       end
     end
 
-    test "refuses an authentication of another shape and keeps it out of the message", context do
+    test "refuses authentication of another shape and keeps it out of the message", context do
       %{name: name, pem: pem} = context
 
       error =
@@ -567,7 +567,7 @@ defmodule Columba.APNS.PoolTest do
       refute shown =~ "RSAPrivateKey"
     end
 
-    test "takes a transport_opts key whose DER decodes as its type", %{opts: opts} do
+    test "accepts a transport_opts key whose DER decodes as its type", %{opts: opts} do
       pki = TestPKI.generate()
       tuned = Keyword.put(opts, :transport_opts, pki.client)
       socket = pool_config(tuned).connection.transport_opts.()

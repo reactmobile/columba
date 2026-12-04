@@ -1,6 +1,6 @@
 defmodule Columba.Error do
   @moduledoc """
-  A notification without a confirmed delivery to the push service.
+  Exception for a notification without confirmed delivery to the push service.
 
   `class` names what the sender does next:
 
@@ -24,9 +24,8 @@ defmodule Columba.Error do
   With `:no_authorization`, `detail` is what the pool's credential source
   last failed with, or `nil` when the source is still running.
 
-  A source that crashed is `{:exit, names}`. `names` are the tags, the
-  exception module and the first stack frame of what it crashed with,
-  with every other value left out.
+  For a crashed source, `detail` is `{:exit, names}`. `names` holds only the
+  tags, the exception module, and the first stack frame of the crash.
 
   `retry_after_ms` is the wait before another attempt: an FCM response's
   `retry-after` header, or the wait the service's documentation gives for

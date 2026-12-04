@@ -19,11 +19,11 @@ defmodule Columba.Dial do
 
   @doc """
   Returns whether every `{type, der}` key in the socket options decodes as
-  its type: the key under `:key` and the one of each `:certs_keys` pair.
+  its type: the `:key` option and the `:key` entry in each `:certs_keys` map.
 
-  `:ssl` decodes such a key with `:public_key.der_decode/2` while it
-  connects, and exits with the decoder's error when the decode fails. That
-  error can carry bytes of the key.
+  `:ssl` decodes such a key with `:public_key.der_decode/2` while connecting
+  and exits with the decoder's error when decoding fails. That error can
+  carry bytes of the key.
   """
   @spec keys_decode?(term()) :: boolean()
   def keys_decode?(ssl_options) do

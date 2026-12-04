@@ -44,7 +44,7 @@ defmodule Columba.RetryAfterTest do
       end
     end
 
-    test "reads an asctime date with a two digit day" do
+    test "reads an asctime date with a two-digit day" do
       now = unix("1994-11-16T08:49:27Z")
 
       assert RetryAfter.wait_ms("Wed Nov 16 08:49:37 1994", now) == {:ok, 10_000}
@@ -56,21 +56,21 @@ defmodule Columba.RetryAfterTest do
       assert RetryAfter.wait_ms("Sat, 31 Dec 2016 23:59:60 GMT", now) == {:ok, 10_000}
     end
 
-    test "reads a two digit year up to fifty years ahead as this century's" do
+    test "reads a two-digit year up to fifty years ahead as this century's" do
       now = unix("2026-12-03T00:00:00Z")
 
       assert RetryAfter.wait_ms("Thursday, 03-Dec-26 00:01:00 GMT", now) == {:ok, 60_000}
       assert {:ok, _wait} = RetryAfter.wait_ms("Thursday, 03-Dec-76 00:00:00 GMT", now)
     end
 
-    test "reads a two digit year more than fifty years ahead as the last century's" do
+    test "reads a two-digit year more than fifty years ahead as the last century's" do
       now = unix("2026-12-03T00:00:00Z")
 
       assert RetryAfter.wait_ms("Friday, 04-Dec-76 00:00:00 GMT", now) == :error
       assert RetryAfter.wait_ms("Saturday, 01-Jan-77 00:00:00 GMT", now) == :error
     end
 
-    test "refuses a date that has passed" do
+    test "refuses a date at or before now" do
       now = unix("2026-12-03T00:00:00Z")
 
       assert RetryAfter.wait_ms("Sun, 06 Nov 1994 08:49:37 GMT", now) == :error

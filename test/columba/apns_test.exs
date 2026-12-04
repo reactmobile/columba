@@ -139,7 +139,7 @@ defmodule Columba.APNSTest do
                APNS.response(410, [], body)
     end
 
-    test "a 5XX asks for the 15 minute wait APNs documents" do
+    test "a 5XX sets the 15-minute wait APNs documents" do
       body = ~s({"reason":"Shutdown"})
 
       assert {:error, %Error{retry_after_ms: 900_000}} = APNS.response(503, [], body)
@@ -267,14 +267,14 @@ defmodule Columba.APNSTest do
       end
     end
 
-    test "percent-encodes a device token that is no path segment" do
+    test "percent-encodes path-unsafe characters in the device token" do
       notification = %Notification{device_token: "ab cd/ef\n"}
 
       assert {:ok, {"/3/device/ab%20cd%2Fef%0A", _headers, _body}} =
                APNS.request(notification, %{})
     end
 
-    test "sends the collapse id and the push type as header text" do
+    test "encodes the collapse id and push type as header text" do
       notification = %Notification{
         device_token: @device_token,
         topic: "com.example.MyApp.voip",

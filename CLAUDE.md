@@ -11,7 +11,7 @@ The rules in `/home/tory/work/CLAUDE.md` and
   credentials and reads their refusals. Fixtures are transcribed from vendor
   documentation, except those refusals. reactmobile-alert-api-elixir PR #713
   moves alert-api's pushes onto v0.1.0.
-- **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's develop
+- **Toolchain:** `mix.exs` requires Elixir `~> 1.20`. alert-api's develop
   branch runs Elixir 1.20.5 on OTP 29.
 - **Branch:** remote `reactmobile/columba` (private). `mvp/apns-fcm` holds
   the MVP and is the default branch. Topic branches open PRs against it.
@@ -42,7 +42,8 @@ Internal modules are `@moduledoc false`. Their roles:
   body}` or `{:error, :not_sent | :unconfirmed | :rejected, cause}`.
   `:not_sent` means the server did not process the request, so `push/3` posts
   it again under either delivery mode. `:unconfirmed` means it may have.
-  Classify every new failure path by that question.
+  Classify every new failure path by whether the server may have processed the
+  request.
 - **The connection process stays responsive.** Dials, socket closes and
   credential sources run in tasks under the pool's `Task.Supervisor`, socket
   writes end at `send_timeout`, and deadlines are absolute generic timeouts.
@@ -93,11 +94,10 @@ Internal modules are `@moduledoc false`. Their roles:
   static table, and Mint stores a value only under a name the table lacks.
 - **A notification makes a request or a `:rejected` result.**
   `Service.request/2` is total: it answers `{:error, field}` for a field the
-  struct lacks, for a value of another type than the request takes, for a
-  body `Service.encode/1` has no JSON for, and for any other term. A value
-  of the right type goes to the service as given. `Columba.deliver/2` builds
-  the request once, before the first round, and returns
-  `:invalid_notification` with zero attempts.
+  struct lacks, for a value of the wrong type, for a body `Service.encode/1`
+  has no JSON for, and for any other term. A value of the right type goes to
+  the service as given. `Columba.deliver/2` builds the request once, before
+  the first round, and returns `:invalid_notification` with zero attempts.
 - **Field values follow RFC 9113 section 8.2.1.** Mint sends a request's
   field values unchecked. Text from a caller or a credential source passes
   `Columba.FieldValue.valid?/1` before it becomes a header value, and the
@@ -127,7 +127,7 @@ Internal modules are `@moduledoc false`. Their roles:
   takes the `duration`, `interval` or `silence` validator of
   `Columba.Options`.
 - `transport_opts` in a hand-built config is a zero-arity function. The
-  `config/2` helper of `connection_test.exs` wraps the keyword it is given.
+  `config/2` helper of `connection_test.exs` wraps the keyword list it is given.
 - `Columba.RaisingService` (`test/support`) raises for a notification whose
   topic is `"raise"` and is `Columba.APNS` otherwise. A pool configured
   with it crashes a push task on demand.
@@ -160,7 +160,7 @@ Internal modules are `@moduledoc false`. Their roles:
   `:transport_opts` are `type: :any`. The service module validates the
   first and `Columba.Options.validate!/2` the second, and both raise
   `ArgumentError` with a fixed message. `validate!/2` first refuses
-  options that are no keyword list: `NimbleOptions` and `Keyword` raise
+  options other than a keyword list: `NimbleOptions` and `Keyword` raise
   for them with the options in the error.
 - `:public_key.pem_decode/1` raises `function_clause` for PEM text cut off
   before its END line, with the text's base64 lines in the stack frame.
@@ -185,9 +185,9 @@ Internal modules are `@moduledoc false`. Their roles:
 - `:ssl` reads the last of several `:key` entries.
   `Columba.Dial.keys_decode?/1` checks every entry, and a pool with one
   undecodable `:key` entry among them is refused at start.
-- HPAX raises for a header name or value that is no string, inside the
-  process that calls `Mint.HTTP2.request/5`. `Connection.request/4` checks
-  both in the caller and answers `:rejected`.
+- HPAX raises for a non-string header name or value inside the process that
+  calls `Mint.HTTP2.request/5`. `Connection.request/4` checks both in the
+  caller and answers `:rejected`.
 - The driver queue absorbs the first write to a stalled socket. A blocked-write
   test posts a large request, then the one that blocks.
 - Mint answers a GOAWAY with `NO_ERROR` as `{:ok, …}` and exposes no accessor

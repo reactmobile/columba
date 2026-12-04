@@ -22,7 +22,7 @@ defmodule Columba.DialTest do
       assert Dial.reason({:options, {:password, 42}}) == {:options, :password}
     end
 
-    test "names a key file and leaves its decoded entries out" do
+    test "names the :keyfile option and leaves its path and decoded entries out" do
       entries = [
         {:PrivateKeyInfo, "first", :not_encrypted},
         {:PrivateKeyInfo, "second", :not_encrypted}
@@ -71,7 +71,7 @@ defmodule Columba.DialTest do
       refute Dial.keys_decode?(key: {:ECPrivateKey, pkcs8})
     end
 
-    test "is false for bytes that are no DER" do
+    test "is false for non-DER key values" do
       refute Dial.keys_decode?(key: {:ECPrivateKey, "-----BEGIN EC PRIVATE KEY-----"})
       refute Dial.keys_decode?(key: {:ECPrivateKey, ~c"a charlist"})
     end
@@ -81,21 +81,21 @@ defmodule Columba.DialTest do
       refute Dial.keys_decode?(key: {"ECPrivateKey", sec1})
     end
 
-    test "is false for one such key among :certs_keys", %{sec1: sec1} do
+    test "is false for an undecodable key in :certs_keys", %{sec1: sec1} do
       pairs = [%{key: {:ECPrivateKey, sec1}}, %{key: {:PrivateKeyInfo, sec1}}]
 
       refute Dial.keys_decode?(certs_keys: pairs)
       refute Dial.keys_decode?(nodelay: true, certs_keys: pairs, verify: :verify_peer)
     end
 
-    test "is false for such a key before or after a :key entry that decodes", context do
+    test "is false for an undecodable :key before or after one that decodes", context do
       %{sec1: sec1} = context
 
       refute Dial.keys_decode?(key: {:RSAPrivateKey, sec1}, key: {:ECPrivateKey, sec1})
       refute Dial.keys_decode?(key: {:ECPrivateKey, sec1}, key: {:RSAPrivateKey, sec1})
     end
 
-    test "is true for a key in another form" do
+    test "is true for non-tuple :key values" do
       assert Dial.keys_decode?(key: %{algorithm: :ecdsa, engine: make_ref(), key_id: "id"})
       assert Dial.keys_decode?(key: "-----BEGIN PRIVATE KEY-----")
     end

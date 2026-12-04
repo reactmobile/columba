@@ -17,9 +17,8 @@ defmodule Columba.FCM do
   token, on the same schedule.
 
   An `:unavailable` verdict carries a `retry_after_ms`: a minute after
-  `QUOTA_EXCEEDED` or a 429 status, and one second after every other. A
-  `retry-after` response header takes their place, as seconds or as an
-  HTTP-date still ahead.
+  `QUOTA_EXCEEDED` or a 429 status, and one second otherwise. A `retry-after`
+  response header overrides the default, as seconds or a future HTTP-date.
   """
 
   @behaviour Columba.Service
@@ -58,8 +57,8 @@ defmodule Columba.FCM do
 
         * `{:service_account, account}` exchanges a signed assertion for an
           access token at the account's token URI. `account` is the service
-          account key file, as JSON text or as the decoded map. The exchange
-          dials with the pool's `:transport_opts`.
+          account JSON text or its decoded map. The exchange dials with the
+          pool's `:transport_opts`.
         * `{:source, fun}` calls `fun` for each token. It returns
           `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`.
           A header with a line break or a NUL in it, or with a space or
@@ -123,22 +122,20 @@ defmodule Columba.FCM do
   end
 
   @doc """
-  Builds the `messages:send` request for one notification. The push adds the
-  `Bearer` access token header to it.
+  Builds the `messages:send` request for one `Columba.FCM.Notification`. The
+  push adds the `Bearer` access token header.
 
   `config.project` is the Firebase project ID, percent-encoded into the path.
 
-  Answers `{:error, field}` for:
+  Returns `{:error, field}` when a required field is missing or invalid:
 
-    * a field the struct lacks
-    * a `target` that is no `{atom, string}` pair
-    * a `message` that is a struct or no map, or has no JSON encoding
-    * a `validate_only` that is no boolean
+    * `:target` expects an `{atom, string}` pair with valid UTF-8
+    * `:message` expects a plain map that encodes as JSON
+    * `:validate_only` expects a boolean
 
-  A field of the right type goes to FCM as given, and FCM answers for
-  it.
+  Fields of the right type go to FCM as given for FCM to validate.
 
-  Answers `{:error, nil}` for a term that is no `Columba.FCM.Notification`.
+  Returns `{:error, nil}` for any other first argument.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, %{project: project}) do
@@ -237,7 +234,7 @@ defmodule Columba.FCM do
     raise ArgumentError, "expected the :project option or a service account with project_id"
   end
 
-  # The messages leave the option's value out: it contains the private key.
+  # Error messages omit the option's value because it contains the private key.
   defp credentials({:service_account, json}, exchange_opts) when is_binary(json) do
     json
     |> JSON.decode()

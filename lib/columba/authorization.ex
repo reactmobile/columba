@@ -15,8 +15,8 @@ defmodule Columba.Authorization do
   Produces an `authorization` header value and how long the service accepts
   it, in milliseconds.
 
-  A lifetime that ends after the last time the runtime sets a timer for is
-  an answer outside this contract.
+  A lifetime ending after `:erlang.system_info(:end_time)` is outside this
+  contract.
 
   So is a header value with a NUL, LF or CR in it, or with a space or tab
   at either end: RFC 9113 section 8.2.1 excludes them from a field value.
@@ -47,8 +47,8 @@ defmodule Columba.Authorization do
   `{:error, {:deadline, failure}}` carries what the source last failed with:
 
     * `reason` from an `{:error, reason}` answer
-    * `{:exit, names}` for a source that crashed, with the tags, the
-      exception module and the first stack frame of what it crashed with
+    * `{:exit, names}` for a crashed source, with the tags, exception module
+      and first stack frame of the crash reason
     * `:source_timeout` for a source stopped at `source_timeout`
     * `:bad_return` for any other answer
     * `nil` while no run has failed since the last authorization

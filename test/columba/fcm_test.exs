@@ -72,7 +72,7 @@ defmodule Columba.FCMTest do
       end
     end
 
-    test "percent-encodes a project that is no path segment" do
+    test "percent-encodes the project in the request path" do
       notification = Notification.new({:topic, "weather"})
 
       assert {:ok, {"/v1/projects/my%20project%0A/messages:send", _headers, _body}} =
@@ -222,14 +222,14 @@ defmodule Columba.FCMTest do
       assert wait in 118_000..120_000
     end
 
-    test "a Retry-After date that has passed leaves the documented first wait" do
+    test "a Retry-After date in the past uses the documented first wait" do
       headers = [{"retry-after", "Sun, 06 Nov 1994 08:49:37 GMT"}]
 
       assert {:error, %Error{retry_after_ms: 1_000}} =
                FCM.response(503, headers, fcm_error(503, "UNAVAILABLE"))
     end
 
-    test "UNAVAILABLE and INTERNAL without Retry-After ask for the documented one second first wait" do
+    test "UNAVAILABLE and INTERNAL without Retry-After ask for the documented one-second first wait" do
       assert {:error, %Error{retry_after_ms: 1_000}} =
                FCM.response(503, [], fcm_error(503, "UNAVAILABLE"))
 
@@ -237,7 +237,7 @@ defmodule Columba.FCMTest do
                FCM.response(500, [], fcm_error(500, "INTERNAL"))
     end
 
-    test "QUOTA_EXCEEDED asks for the documented one minute first wait" do
+    test "QUOTA_EXCEEDED asks for the documented one-minute first wait" do
       assert {:error, %Error{retry_after_ms: 60_000}} =
                FCM.response(429, [], fcm_error(429, "QUOTA_EXCEEDED"))
     end
@@ -278,7 +278,7 @@ defmodule Columba.FCMTest do
               }} = FCM.response(401, [], body)
     end
 
-    test "reads the endpoint's refusal of an access token Google never issued" do
+    test "reads the endpoint's refusal of an invalid access token" do
       headers = [
         {"www-authenticate",
          ~s(Bearer realm="https://accounts.google.com/", error="invalid_token")},
@@ -309,7 +309,7 @@ defmodule Columba.FCMTest do
                 }}
     end
 
-    test "a body without the error object leaves the detail empty" do
+    test "a body without the error object leaves detail nil" do
       assert {:error,
               %Error{class: :unavailable, reason: :unrecognized, status: 502, detail: nil}} =
                FCM.response(502, [], "<html>bad gateway</html>")

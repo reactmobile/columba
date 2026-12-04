@@ -103,7 +103,7 @@ defmodule Columba.FCM.PoolTest do
       assert Task.await(push) == {:ok, %Receipt{id: @fcm_name}}
     end
 
-    test "exchanges with a TLS token endpoint under the pool's socket options", context do
+    test "uses the pool's transport_opts for a TLS token endpoint", context do
       %{name: name, account: account} = context
       pki = TestPKI.generate()
       token_endpoint = ScriptedServer.listen(0, tls: pki.server)
@@ -189,7 +189,7 @@ defmodule Columba.FCM.PoolTest do
       assert %{id: {Columba.Pool, ^name}, type: :supervisor} = FCM.child_spec(opts)
     end
 
-    test "dials fcm.googleapis.com by default", %{opts: opts} do
+    test "defaults the endpoint to fcm.googleapis.com", %{opts: opts} do
       assert pool_config(opts).connection.endpoint == {:https, "fcm.googleapis.com", 443}
     end
 
@@ -289,7 +289,7 @@ defmodule Columba.FCM.PoolTest do
       refute shown =~ "PRIVATE KEY"
     end
 
-    test "refuses JSON text that is no object", %{name: name} do
+    test "refuses a service account string that is not a JSON object", %{name: name} do
       assert_raise ArgumentError, ~r/JSON object/, fn ->
         FCM.child_spec(name: name, authentication: {:service_account, "[]"})
       end
@@ -299,7 +299,7 @@ defmodule Columba.FCM.PoolTest do
       end
     end
 
-    test "refuses a source of another arity", %{name: name} do
+    test "refuses a source with non-zero arity", %{name: name} do
       assert_raise ArgumentError, ~r/\{:service_account, account\} or \{:source, fun\}/, fn ->
         FCM.child_spec(
           name: name,
@@ -315,7 +315,7 @@ defmodule Columba.FCM.PoolTest do
       end
     end
 
-    test "refuses transport_opts that are no keyword list and keeps them out", %{opts: opts} do
+    test "refuses transport_opts that are not a keyword list and keeps them out", %{opts: opts} do
       tuned = Keyword.put(opts, :transport_opts, [{"password", "key-marker"}])
 
       error = assert_raise ArgumentError, fn -> FCM.child_spec(tuned) end
@@ -326,7 +326,7 @@ defmodule Columba.FCM.PoolTest do
       refute inspect(error) =~ "key-marker"
     end
 
-    test "refuses a transport_opts key whose DER is of another type", %{opts: opts} do
+    test "refuses a transport_opts key whose DER does not match its type", %{opts: opts} do
       pki = TestPKI.generate()
       {:ECPrivateKey, der} = pki.client[:key]
       tuned = Keyword.put(opts, :transport_opts, key: {:PrivateKeyInfo, der})

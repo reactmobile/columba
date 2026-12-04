@@ -45,8 +45,8 @@ defmodule Columba do
   @longest_pause_ms 500
   @batch_grace_ms 5_000
 
-  # `receive` waits `0xFFFFFFFF` milliseconds at most. Every wait of a push
-  # is its timeout plus a grace of `@batch_grace_ms` or less.
+  # `receive` waits at most `0xFFFFFFFF` milliseconds. A push waits for at
+  # most its `:timeout` plus `@batch_grace_ms`.
   @longest_timeout_ms 0xFFFFFFFF - @batch_grace_ms
 
   @push_options [
@@ -66,7 +66,7 @@ defmodule Columba do
     delivery: [
       type: {:in, [:at_most_once, :at_least_once]},
       default: :at_most_once,
-      doc: "Whether a request that was sent may be sent again."
+      doc: "Whether a sent request may be sent again."
     ]
   ]
 
@@ -74,7 +74,7 @@ defmodule Columba do
     max_concurrency: [
       type: :pos_integer,
       default: 1_000,
-      doc: "How many notifications are under way at once."
+      doc: "How many notifications run concurrently."
     ]
   ]
 
@@ -100,8 +100,8 @@ defmodule Columba do
 
   #{NimbleOptions.docs(@push_schema)}
 
-  A request left unsent by one connection goes to another while the budget
-  lasts, then returns `:unavailable`.
+  A request left unsent by one connection moves to another while the budget
+  lasts. When the budget ends, `push/3` returns `:unavailable`.
 
   With `:at_most_once` a sent request waits for its reply until `:timeout`
   and then returns `:unconfirmed`.
@@ -110,18 +110,18 @@ defmodule Columba do
   then cancelled and sent again on another connection, and the device may
   receive it more than once.
 
-  Once one of its requests was sent, an `:at_least_once` push returns that
+  Once an `:at_least_once` push has sent a request, it returns that
   request's `:unconfirmed` error in place of a later `:unavailable` one.
 
-  An `:unavailable` verdict that names a wait is waited out and the request
-  posted again while the wait fits the budget. Each further wait is at least
-  twice the one before it.
+  When an `:unavailable` verdict sets `retry_after_ms` and the wait fits the
+  budget, `push/3` waits and sends the request again. Each further wait is
+  at least twice the one before it.
 
-  A notification the pool's service has no request for returns `:rejected`
+  An invalid notification, or one for another service, returns `:rejected`
   with `reason: :invalid_notification`, and nothing is sent.
 
   Its `detail` is `{:invalid_notification, field}`. `field` names the field
-  at fault, and is `nil` for a notification of another service.
+  at fault, or is `nil` for a notification of another service.
 
   Raises `ArgumentError` when no pool runs under `pool`, and
   `NimbleOptions.ValidationError` for an option outside the list above.
@@ -135,8 +135,8 @@ defmodule Columba do
   end
 
   @doc """
-  Sends notifications through `pool` side by side and returns one result for
-  each, in their order.
+  Sends `notifications` through `pool` concurrently and returns one result
+  for each, in input order.
 
   The notifications share one budget: `:timeout` runs from the call for all
   of them. A notification still waiting for its turn when the budget ends
@@ -147,7 +147,7 @@ defmodule Columba do
   #{NimbleOptions.docs(@push_many_schema)}
 
   A notification whose push exits returns an `:unconfirmed` error with
-  `reason: :exit` and what the push exited with in `detail`.
+  `reason: :exit` and the exit reason in `detail`.
 
   Raises `ArgumentError` when no pool runs under `pool`, and
   `NimbleOptions.ValidationError` for an option outside the list above.

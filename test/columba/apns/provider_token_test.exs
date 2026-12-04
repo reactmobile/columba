@@ -29,7 +29,7 @@ defmodule Columba.APNS.ProviderTokenTest do
     |> JSON.decode!()
   end
 
-  test "sign/4 carries the header and claims APNs documents", %{key: key} do
+  test "sign/4 encodes the header and claims documented by APNs", %{key: key} do
     token = ProviderToken.sign(key, "ABC123DEFG", "DEF123GHIJ", 1_437_179_036)
     %{header: header, claims: claims} = segments(token)
 

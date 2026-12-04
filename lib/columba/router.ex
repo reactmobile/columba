@@ -6,9 +6,9 @@ defmodule Columba.Router do
   @doc """
   Picks the connection to carry the next request.
 
-  Connections in `tried` are passed over while any other is registered.
+  Connections in `tried` are skipped while any untried entry is present.
 
-  States rank in this order:
+  Connections rank in this order:
 
     * ready with spare stream capacity
     * idle or validating
@@ -17,7 +17,8 @@ defmodule Columba.Router do
     * backing off
     * draining
 
-  Within a state the least loaded wins, and equals are picked at random.
+  Within a rank the least loaded comes first, and ties are broken at
+  random.
   """
   @spec pick([{pid(), Connection.entry()}], [pid()]) :: pid() | nil
   def pick(entries, tried) do

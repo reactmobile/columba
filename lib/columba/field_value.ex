@@ -5,10 +5,10 @@ defmodule Columba.FieldValue do
   @excluded [<<0>>, "\n", "\r"]
 
   @doc """
-  Tells whether `value` is text an HTTP/2 field value carries.
+  Returns `true` if `value` is a valid HTTP/2 field value.
 
-  RFC 9113 section 8.2.1 excludes NUL, LF and CR at every position, and SP
-  and HTAB at both ends.
+  RFC 9113 section 8.2.1 excludes NUL, LF, and CR at any position, and
+  leading or trailing SP and HTAB.
   """
   @spec valid?(term()) :: boolean()
   def valid?(value) when is_binary(value) do
