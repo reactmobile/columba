@@ -334,7 +334,8 @@ defmodule ColumbaTest do
       :ok = answer_by_path(peer, request)
 
       assert [
-               {:error, %Error{class: :unconfirmed, reason: :exit, detail: {:badarg, _stack}}},
+               {:error,
+                %Error{class: :unconfirmed, reason: :exit, detail: {:function_clause, _stack}}},
                {:ok, %Receipt{id: "id-aaa2"}}
              ] = Task.await(push)
     end

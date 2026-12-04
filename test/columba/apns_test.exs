@@ -212,6 +212,12 @@ defmodule Columba.APNSTest do
       assert Exception.message(error) == "expected a %Columba.APNS.Notification{}"
     end
 
+    test "percent-encodes a device token that is no path segment" do
+      notification = %Notification{device_token: "ab cd/ef\n"}
+
+      assert {"/3/device/ab%20cd%2Fef%0A", _headers, _body} = APNS.request(notification, %{})
+    end
+
     test "sends the collapse id and the push type as header text" do
       notification = %Notification{
         device_token: @device_token,

@@ -69,6 +69,13 @@ defmodule Columba.FCMTest do
       end
     end
 
+    test "percent-encodes a project that is no path segment" do
+      notification = Notification.new({:topic, "weather"})
+
+      assert {"/v1/projects/my%20project%0A/messages:send", _headers, _body} =
+               FCM.request(notification, %{project: "my project\n"})
+    end
+
     test "asks for validation alone when validate_only is set" do
       notification = %Notification{target: {:topic, "weather"}, validate_only: true}
 

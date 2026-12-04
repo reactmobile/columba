@@ -121,14 +121,15 @@ defmodule Columba.FCM do
   Builds the `messages:send` request for one notification. The push adds the
   `Bearer` access token header to it.
 
-  `config.project` is the Firebase project ID.
+  `config.project` is the Firebase project ID, percent-encoded into the path.
 
   Raises `ArgumentError` for anything but a `Columba.FCM.Notification` with
   a `{kind, value}` target.
   """
   @impl Columba.Service
   def request(%Notification{target: {kind, value}} = notification, %{project: project}) do
-    path = "/v1/projects/" <> project <> "/messages:send"
+    segment = URI.encode(project, &URI.char_unreserved?/1)
+    path = "/v1/projects/" <> segment <> "/messages:send"
     key = Atom.to_string(kind)
     message = Map.put(notification.message, key, value)
 

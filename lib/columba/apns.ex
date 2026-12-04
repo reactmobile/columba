@@ -146,11 +146,14 @@ defmodule Columba.APNS do
   Builds the request for one notification. On a token connection the push
   adds the `bearer` provider token header to it.
 
+  The device token is percent-encoded into the path.
+
   Raises `ArgumentError` for anything but a `Columba.APNS.Notification`.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, _config) do
-    path = "/3/device/" <> notification.device_token
+    segment = URI.encode(notification.device_token, &URI.char_unreserved?/1)
+    path = "/3/device/" <> segment
     body = JSON.encode_to_iodata!(notification.payload)
     push_type = Atom.to_string(notification.push_type)
     expiration = text(notification.expiration)
