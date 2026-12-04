@@ -9,12 +9,14 @@ The rules in `/home/tory/work/CLAUDE.md` and
 - **State:** no notification has been delivered through live APNs or FCM.
   `mix test --only live` reaches the APNs sandbox and FCM with throwaway
   credentials and reads their refusals. Fixtures are transcribed from vendor
-  documentation, except those refusals. alert-api still sends through Pigeon.
-- **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's live branch
-  runs Elixir 1.18.3 on OTP 26, and the suite passes there once `elixir:`
-  admits it.
+  documentation, except those refusals. reactmobile-alert-api-elixir PR #713
+  moves alert-api's pushes onto v0.1.0.
+- **Toolchain:** `mix.exs` asks for Elixir `~> 1.20`. alert-api's develop
+  branch runs Elixir 1.20.5 on OTP 29.
 - **Branch:** remote `reactmobile/columba` (private). `mvp/apns-fcm` holds
   the MVP and is the default branch. Topic branches open PRs against it.
+- **Releases:** annotated tags `vX.Y.Z` on `mvp/apns-fcm`, each with a GitHub
+  release. The tag matches `version` in `mix.exs`.
 - **Gate:** `mix verify` (test env), then `mix docs` (dev env) with zero
   warnings. A public `@spec` names public types only, and docs link only
   modules that have a `@moduledoc`.
