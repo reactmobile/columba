@@ -38,6 +38,12 @@ defmodule Columba.APNS.PoolTest do
     config
   end
 
+  defp misshapen(:map, name, token), do: %{name: name, authentication: token}
+  defp misshapen(:named_by_string, name, token), do: [{:name, name}, {"authentication", token}]
+  defp misshapen(:triple, name, token), do: [{:name, name}, {:authentication, token, :extra}]
+  defp misshapen(:improper, name, token), do: [{:name, name}, {:authentication, token} | :oops]
+  defp misshapen(:absent, _name, _token), do: nil
+
   defp decode_segment(segment) do
     segment
     |> Base.url_decode64!(padding: false)
@@ -543,6 +549,25 @@ defmodule Columba.APNS.PoolTest do
       socket = pool_config(tuned).connection.transport_opts.()
 
       assert Keyword.fetch!(socket, :key) == pki.client[:key]
+    end
+
+    for {label, shape} <- [
+          {"given as a map", :map},
+          {"with a string for an option name", :named_by_string},
+          {"with a three-element entry", :triple},
+          {"with an improper tail", :improper},
+          {"given as nil", :absent}
+        ] do
+      test "refuses options #{label} and keeps the key out", context do
+        %{name: name, pem: pem} = context
+        token = {:token, key: pem, key_id: "ABC123DEFG", team_id: "DEF123GHIJ"}
+        opts = misshapen(unquote(shape), name, token)
+
+        {message, shown} = refusal(opts)
+
+        assert message == "expected the options to be a keyword list"
+        refute shown =~ "PRIVATE KEY"
+      end
     end
 
     test "refuses token fields with an improper tail after the key alone", context do

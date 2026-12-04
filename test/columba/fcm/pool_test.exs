@@ -280,6 +280,15 @@ defmodule Columba.FCM.PoolTest do
       refute shown =~ first_line
     end
 
+    test "refuses options given as a map and keeps the account out", context do
+      %{name: name, account: account} = context
+
+      {message, shown} = refusal(%{name: name, authentication: {:service_account, account}})
+
+      assert message == "expected the options to be a keyword list"
+      refute shown =~ "PRIVATE KEY"
+    end
+
     test "refuses JSON text that is no object", %{name: name} do
       assert_raise ArgumentError, ~r/JSON object/, fn ->
         FCM.child_spec(name: name, authentication: {:service_account, "[]"})

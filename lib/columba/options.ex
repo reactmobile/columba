@@ -159,9 +159,23 @@ defmodule Columba.Options do
   `NimbleOptions.ValidationError` keeps the value it refuses, and socket
   options can contain a private key. Their errors are `ArgumentError`s
   with fixed messages.
+
+  Options that are no keyword list raise `ArgumentError` with a fixed
+  message as well. `NimbleOptions` and `Keyword` raise for them with the
+  options in the error.
   """
   @spec validate!(keyword(), NimbleOptions.t()) :: keyword()
   def validate!(opts, schema) do
+    opts
+    |> Keyword.keyword?()
+    |> validate!(opts, schema)
+  end
+
+  defp validate!(false, _opts, _schema) do
+    raise ArgumentError, "expected the options to be a keyword list"
+  end
+
+  defp validate!(true, opts, schema) do
     validated = NimbleOptions.validate!(opts, schema)
     transport_opts = Keyword.fetch!(validated, :transport_opts)
     keyword? = Keyword.keyword?(transport_opts)
