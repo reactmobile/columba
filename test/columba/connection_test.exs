@@ -1365,17 +1365,17 @@ defmodule Columba.ConnectionTest do
     end
 
     @tag :tmp_dir
-    test "reports a missing certificate file with its path and POSIX error", context do
+    test "reports a missing key file with its path and POSIX error", context do
       %{pki: pki, tmp_dir: tmp_dir} = context
-      certfile = Path.join(tmp_dir, "absent.pem")
-      path = String.to_charlist(certfile)
+      keyfile = Path.join(tmp_dir, "absent.pem")
+      path = String.to_charlist(keyfile)
 
       transport_opts =
         pki.client
-        |> Keyword.delete(:cert)
-        |> Keyword.put(:certfile, certfile)
+        |> Keyword.delete(:key)
+        |> Keyword.put(:keyfile, keyfile)
 
-      assert refusal(context, transport_opts) == {:options, {:certfile, path, {:error, :enoent}}}
+      assert refusal(context, transport_opts) == {:options, {:keyfile, path, {:error, :enoent}}}
     end
 
     test "names an engine key without an id and leaves the key out", context do
