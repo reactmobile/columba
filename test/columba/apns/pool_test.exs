@@ -44,6 +44,11 @@ defmodule Columba.APNS.PoolTest do
   defp misshapen(:improper, name, token), do: [{:name, name}, {:authentication, token} | :oops]
   defp misshapen(:absent, _name, _token), do: nil
 
+  defp malformed(:improper, der), do: [der | der]
+  defp malformed(:mixed, der), do: [der, :oops]
+  defp malformed(:empty, _der), do: []
+  defp malformed(:tagged, der), do: {:Certificate, der}
+
   defp decode_segment(segment) do
     segment
     |> Base.url_decode64!(padding: false)
@@ -194,6 +199,25 @@ defmodule Columba.APNS.PoolTest do
 
       assert_raise ArgumentError, ~r/:cert to be DER/, fn ->
         APNS.child_spec(name: name, authentication: authentication)
+      end
+    end
+
+    for {label, shape} <- [
+          {"an improper list", :improper},
+          {"a list with a term that is no binary", :mixed},
+          {"an empty list", :empty},
+          {"a tuple", :tagged}
+        ] do
+      test "refuses #{label} under :cert", %{name: name} do
+        pki = TestPKI.generate()
+        cert = malformed(unquote(shape), pki.client[:cert])
+        ssl_options = [cert: cert, key: pki.client[:key]]
+
+        {message, _shown} = refusal(name: name, authentication: {:certificate, ssl_options})
+
+        assert message ==
+                 "invalid value for :authentication option: " <>
+                   "expected :cert to be one DER certificate or a list of them"
       end
     end
 

@@ -77,8 +77,8 @@ defmodule Columba.APNS do
         * `{:certificate, ssl_options}` presents a TLS client certificate.
           `ssl_options` names it the way `:ssl` takes it: `:certfile` and
           `:keyfile`, `:cert` and `:key`, or `:certs_keys`. PEM files go
-          under `:certfile` and `:keyfile`. `:cert` takes DER and `:key`
-          takes `{type, der}`.
+          under `:certfile` and `:keyfile`. `:cert` takes one DER
+          certificate or a list of them, and `:key` takes `{type, der}`.
 
       A `{type, der}` key whose DER fails to decode as `type` raises
       `ArgumentError` at start.
@@ -319,8 +319,7 @@ defmodule Columba.APNS do
 
     ssl_options
     |> Keyword.get(:cert)
-    |> List.wrap()
-    |> Enum.any?(&pem?/1)
+    |> encoding()
     |> encoded(key, ssl_options)
   end
 
@@ -328,17 +327,38 @@ defmodule Columba.APNS do
     refuse("expected a certificate under :cert, :certfile or :certs_keys")
   end
 
-  defp pem?(cert), do: is_binary(cert) and String.contains?(cert, "-----BEGIN")
+  # `:ssl` takes one DER certificate or a list of them under `:cert`.
+  defp encoding(nil), do: :der
+  defp encoding(cert) when is_binary(cert), do: chain([cert])
+  defp encoding([_cert | _rest] = certs), do: chain(certs)
+  defp encoding(_other), do: :malformed
 
-  defp encoded(true, _key, _ssl_options) do
+  defp chain([]), do: :der
+
+  defp chain([cert | rest]) when is_binary(cert) do
+    cert
+    |> String.contains?("-----BEGIN")
+    |> chain(rest)
+  end
+
+  defp chain(_other), do: :malformed
+
+  defp chain(true, _rest), do: :pem
+  defp chain(false, rest), do: chain(rest)
+
+  defp encoded(:pem, _key, _ssl_options) do
     refuse("expected :cert to be DER. :certfile names a PEM file")
   end
 
-  defp encoded(false, key, _ssl_options) when is_binary(key) do
+  defp encoded(:malformed, _key, _ssl_options) do
+    refuse("expected :cert to be one DER certificate or a list of them")
+  end
+
+  defp encoded(:der, key, _ssl_options) when is_binary(key) do
     refuse("expected :key to be {type, der} or a map. :keyfile names a PEM file")
   end
 
-  defp encoded(false, _key, ssl_options) do
+  defp encoded(:der, _key, ssl_options) do
     ssl_options
     |> Dial.keys_decode?()
     |> decodable(ssl_options)
