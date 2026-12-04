@@ -215,7 +215,9 @@ Within the budget, `push/3` repeats what is safe to repeat:
 - With `delivery: :at_least_once`, a sent request with no reply at
   `:attempt_timeout` is cancelled and sent on another connection. The device
   may receive the notification more than once. An `apns-collapse-id` or an
-  FCM `collapse_key` lets the device merge duplicates.
+  FCM `collapse_key` lets the device merge duplicates. Once one of its
+  requests was sent, the push returns that request's `:unconfirmed` error in
+  place of a later `:unavailable` one.
 
 ## Connections
 

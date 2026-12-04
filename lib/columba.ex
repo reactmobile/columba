@@ -105,6 +105,9 @@ defmodule Columba do
   then cancelled and sent again on another connection, and the device may
   receive it more than once.
 
+  Once one of its requests was sent, an `:at_least_once` push returns that
+  request's `:unconfirmed` error in place of a later `:unavailable` one.
+
   An `:unavailable` verdict that names a wait is waited out and the request
   posted again while the wait fits the budget. Each further wait is at least
   twice the one before it.
@@ -173,7 +176,8 @@ defmodule Columba do
       delivery: delivery,
       tried: [],
       attempt: 1,
-      waited: 0
+      waited: 0,
+      unconfirmed: nil
     }
   end
 
@@ -193,6 +197,10 @@ defmodule Columba do
 
   defp summary({:error, error}, attempts) do
     %{outcome: error.class, error: error, attempts: attempts}
+  end
+
+  defp finish({:error, %Error{class: :unavailable}}, %{unconfirmed: %Error{} = sent} = push) do
+    {{:error, sent}, push.attempt}
   end
 
   defp finish(result, push), do: {result, push.attempt}
@@ -262,7 +270,7 @@ defmodule Columba do
   defp conclude({:error, :unconfirmed, cause}, %{delivery: :at_least_once} = push) do
     error = local_error(:unconfirmed, cause)
 
-    again(push, error, 0)
+    again(%{push | unconfirmed: error}, error, 0)
   end
 
   defp conclude({:error, class, cause}, push) do

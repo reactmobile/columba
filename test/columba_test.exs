@@ -170,6 +170,23 @@ defmodule ColumbaTest do
       assert Task.await(push) == {:ok, %Receipt{id: "id-2"}}
     end
 
+    test "with delivery: :at_least_once returns unconfirmed when a sent request is never posted again",
+         %{pool: pool} do
+      push =
+        Task.async(fn ->
+          Columba.push(pool, notification(),
+            delivery: :at_least_once,
+            timeout: 600,
+            attempt_timeout: 100
+          )
+        end)
+
+      {peer, _request} = next_request()
+      :ok = ScriptedServer.close(peer)
+
+      assert {:error, %Error{class: :unconfirmed, reason: :connection_lost}} = Task.await(push)
+    end
+
     @tag accept: [settings: [initial_window_size: 10]]
     test "returns rejected for a request the connection refuses to encode", %{pool: pool} do
       assert {:error,
