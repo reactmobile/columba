@@ -12,6 +12,9 @@ defmodule Columba.Authorization do
   @typedoc """
   Produces an `authorization` header value and how long the service accepts
   it, in milliseconds.
+
+  A lifetime that ends after the last time the runtime sets a timer for is
+  an answer outside this contract.
   """
   @type source :: (-> {:ok, String.t(), pos_integer()} | {:error, term()})
 
@@ -111,15 +114,14 @@ defmodule Columba.Authorization do
 
   def handle_event(
         :info,
-        {ref, {:ok, sealed, lifetime}},
+        {ref, {:ok, sealed, lifetime, answered_at}},
         :fetching,
         %{fetch: %Task{ref: ref}} = data
       ) do
     Process.demonitor(ref, [:flush])
     authorization = sealed.()
-    now = System.monotonic_time(:millisecond)
-    refresh_at = now + div(lifetime * 5, 6)
-    expire_at = now + lifetime
+    refresh_at = answered_at + div(lifetime * 5, 6)
+    expire_at = answered_at + lifetime
     published = {authorization, refresh_at, expire_at}
     :ok = Registry.put_meta(data.config.registry, :authorization, published)
     emit(data, :refresh, %{duration: since(data.fetched_at)}, %{lifetime: lifetime})
@@ -240,20 +242,31 @@ defmodule Columba.Authorization do
 
   defp run(source) do
     answer = source.()
+    now = System.monotonic_time(:millisecond)
+    longest = last_timer_ms() - now
 
-    sealed(answer)
+    sealed(answer, now, longest)
   end
 
   # A crash report prints the event queue of this process, and a function
   # prints without the authorization it closes over. An answer outside the
   # source contract may contain a credential.
-  defp sealed({:ok, authorization, lifetime})
-       when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 do
-    {:ok, fn -> authorization end, lifetime}
+  defp sealed({:ok, authorization, lifetime}, now, longest)
+       when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 and
+              lifetime <= longest do
+    {:ok, fn -> authorization end, lifetime, now}
   end
 
-  defp sealed({:error, reason}), do: {:error, reason}
-  defp sealed(_other), do: {:error, :bad_return}
+  defp sealed({:error, reason}, _now, _longest), do: {:error, reason}
+  defp sealed(_other, _now, _longest), do: {:error, :bad_return}
+
+  # `:erlang.start_timer/4` raises for an absolute time after the runtime's
+  # `end_time`.
+  defp last_timer_ms do
+    :end_time
+    |> :erlang.system_info()
+    |> System.convert_time_unit(:native, :millisecond)
+  end
 
   defp reply(alias, reply), do: send(alias, {alias, reply})
 end

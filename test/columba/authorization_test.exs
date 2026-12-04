@@ -206,6 +206,17 @@ defmodule Columba.AuthorizationTest do
     assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, :bad_return}}
   end
 
+  test "fetch/2 reports a lifetime that ends after the runtime's last timer", context do
+    %{registry: registry, config: config} = context
+    started = start_supervised!({Authorization, config})
+
+    answer({:ok, "bearer first", 10 ** 15})
+    _unanswered = next_source()
+
+    assert Authorization.fetch(registry, from_now(50)) == {:error, {:deadline, :bad_return}}
+    assert authorization(registry) == started
+  end
+
   test "forgets the last failure once the source succeeds", context do
     %{registry: registry, config: config} = context
     start_supervised!({Authorization, config})
