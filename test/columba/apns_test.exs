@@ -205,6 +205,17 @@ defmodule Columba.APNSTest do
                APNS.request(notification, %{})
     end
 
+    test "leaves the push type header out for a nil push type" do
+      notification = %Notification{
+        device_token: @device_token,
+        push_type: nil,
+        topic: "com.example.MyApp"
+      }
+
+      assert {:ok, {_path, [{"apns-topic", "com.example.MyApp"}], _body}} =
+               APNS.request(notification, %{})
+    end
+
     test "names no field for a notification of another service" do
       foreign = Columba.FCM.Notification.new({:token, "registration"})
 

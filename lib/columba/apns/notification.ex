@@ -37,7 +37,7 @@ defmodule Columba.APNS.Notification do
   @type t :: %__MODULE__{
           device_token: String.t(),
           topic: String.t() | nil,
-          push_type: push_type(),
+          push_type: push_type() | nil,
           id: String.t() | nil,
           expiration: non_neg_integer() | nil,
           priority: 1 | 5 | 10 | nil,

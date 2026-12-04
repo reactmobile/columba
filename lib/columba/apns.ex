@@ -213,7 +213,7 @@ defmodule Columba.APNS do
   defp assemble({:ok, body}, notification) do
     segment = URI.encode(notification.device_token, &URI.char_unreserved?/1)
     path = "/3/device/" <> segment
-    push_type = Atom.to_string(notification.push_type)
+    push_type = text(notification.push_type)
     expiration = text(notification.expiration)
     priority = text(notification.priority)
 
@@ -399,4 +399,5 @@ defmodule Columba.APNS do
 
   defp text(nil), do: nil
   defp text(integer) when is_integer(integer), do: Integer.to_string(integer)
+  defp text(atom) when is_atom(atom), do: Atom.to_string(atom)
 end
