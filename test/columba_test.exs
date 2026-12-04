@@ -701,8 +701,12 @@ defmodule ColumbaTest do
     end
 
     test "returns unavailable at the timeout", %{bare: pool} do
+      started_at = System.monotonic_time(:millisecond)
+
       assert {:error, %Error{class: :unavailable, reason: :no_connection}} =
                Columba.push(pool, notification(), timeout: 100)
+
+      assert System.monotonic_time(:millisecond) - started_at >= 50
     end
 
     test "returns rejected for a malformed notification without waiting", %{bare: pool} do
@@ -726,8 +730,12 @@ defmodule ColumbaTest do
     end
 
     test "returns unavailable at the timeout", %{unauthorized: pool} do
+      started_at = System.monotonic_time(:millisecond)
+
       assert Columba.push(pool, notification(), timeout: 100) ==
                {:error, %Error{class: :unavailable, reason: :no_authorization}}
+
+      assert System.monotonic_time(:millisecond) - started_at >= 50
     end
   end
 
