@@ -8,13 +8,21 @@ verdict under a deadline the caller sets.
 
 ## Installation
 
+Columba lives in the private GitHub repository `reactmobile/columba`. Add it
+to `mix.exs` as a git dependency:
+
 ```elixir
 def deps do
   [
-    {:columba, path: "../columba"}
+    {:columba, git: "git@github.com:reactmobile/columba.git", branch: "mvp/apns-fcm"}
   ]
 end
 ```
+
+`mix deps.get` clones over SSH, so the machine running it needs an SSH key
+with read access to the repository. `mix.lock` pins the commit.
+`mix deps.update columba` moves it to the branch tip. A read-only deploy key on
+the repository gives CI that access.
 
 Columba needs Elixir 1.20 or later on OTP 27 or later. It depends on `mint`, `hpax`,
 `telemetry` and `nimble_options`. JSON, JWT signing and TLS come from Elixir
