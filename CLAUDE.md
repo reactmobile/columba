@@ -73,8 +73,9 @@ Internal modules are `@moduledoc false`. Their roles:
   header to the built request.
 
   A crash reaches state, events and errors through `Columba.Crash.names/3`.
-  The dial task and the token exchange catch a crash of `connect`, and
-  `Columba.Authorization` reduces the exit of a source task. The source
+  The dial task and the token exchange catch a crash of `connect`,
+  `Columba.Authorization` reduces the exit of a source task, and
+  `Connection.request/4` the exit of a connection process. The source
   task's own crash report prints what the source crashed with. A source's
   `{:error, reason}` passes through as the source wrote it.
 

@@ -84,8 +84,9 @@ defmodule Columba.Connection do
   lost with the request in flight answers `:unconfirmed`.
 
   A connection process that exits while the caller waits answers
-  `{:error, :unconfirmed, {:connection_down, reason}}`. One that had exited
-  before the request answers `{:error, :not_sent, {:connection_down, :noproc}}`.
+  `{:error, :unconfirmed, {:connection_down, names}}`. `names` are the tags
+  and the first stack frame of its exit reason. One that had exited before
+  the request answers `{:error, :not_sent, {:connection_down, :noproc}}`.
 
   After GOAWAY the connection finishes the streams the server accepted. It
   answers `:not_sent` for the streams the server left unprocessed, for queued
@@ -149,7 +150,9 @@ defmodule Columba.Connection do
         {:error, :not_sent, {:connection_down, :noproc}}
 
       {:DOWN, ^alias, :process, _pid, reason} ->
-        {:error, :unconfirmed, {:connection_down, reason}}
+        {:exit, names} = Crash.names(:exit, reason, [])
+
+        {:error, :unconfirmed, {:connection_down, names}}
     after
       wait -> abandoned(alias)
     end

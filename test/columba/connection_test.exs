@@ -1193,6 +1193,28 @@ defmodule Columba.ConnectionTest do
       assert log =~ "terminating"
       refute log =~ "marker"
     end
+
+    test "answers a waiting caller with the names in its exit reason", context do
+      connection = start_connection(context)
+      _peer = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+
+      :sys.replace_state(connection, fn {state, data} ->
+        {state, %{data | queue: "state-marker"}}
+      end)
+
+      {result, log} =
+        with_log(fn ->
+          connection
+          |> async_request("/3/device/path-marker", marked())
+          |> Task.await()
+        end)
+
+      assert log =~ "state-marker"
+
+      assert result ==
+               {:error, :unconfirmed, {:connection_down, {:badarg, {:queue, :in, 2}}}}
+    end
   end
 
   defp marked do
