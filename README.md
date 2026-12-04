@@ -145,8 +145,8 @@ Targets are `{:token, token}`, `{:fid, id}`, `{:topic, name}` and
 
 A notification the pool's service has no request for returns
 `{:error, %Columba.Error{class: :rejected, reason: :invalid_notification}}`
-from `push/3` and `push_many/3`, and nothing is sent. The Results table
-lists what counts.
+from `push/3` and `push_many/3`, and nothing is sent. The
+`:invalid_notification` row under Results lists the cases.
 
 `Columba.push_many/3` sends a list side by side and returns one result for
 each notification, in their order:
