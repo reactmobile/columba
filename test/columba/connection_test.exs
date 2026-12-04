@@ -1128,6 +1128,31 @@ defmodule Columba.ConnectionTest do
 
       refute shown =~ "marker"
     end
+
+    test "shows no authorization, path or body of a request it posted", context do
+      connection = start_connection(context)
+      peer = ScriptedServer.accept(context.listener)
+      call = async_request(connection, "/3/device/path-marker", marked())
+      request = ScriptedServer.request(peer)
+
+      in_flight =
+        connection
+        |> :sys.get_state()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      :ok = ScriptedServer.respond(peer, request.stream, 200, [], "")
+
+      assert {:ok, 200, [], ""} = Task.await(call)
+
+      answered =
+        connection
+        |> :sys.get_state()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      assert {"authorization", "bearer header-marker"} in request.headers
+      refute in_flight =~ "marker"
+      refute answered =~ "marker"
+    end
   end
 
   describe "a connection that crashes" do
