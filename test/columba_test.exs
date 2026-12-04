@@ -213,6 +213,35 @@ defmodule ColumbaTest do
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
+    test "returns rejected for a field of another type and posts nothing", %{pool: pool} do
+      malformed = %{notification() | device_token: nil}
+
+      assert Columba.push(pool, malformed) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :invalid_notification,
+                  detail: {:invalid_notification, :device_token}
+                }}
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    test "returns rejected for a notification of another service and posts nothing",
+         %{pool: pool} do
+      foreign = fcm_notification()
+
+      assert Columba.push(pool, foreign) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :invalid_notification,
+                  detail: {:invalid_notification, nil}
+                }}
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
     test "returns an unavailable verdict that names no wait", %{pool: pool} do
       push = Task.async(fn -> Columba.push(pool, notification()) end)
       {peer, request} = next_request()
@@ -327,30 +356,31 @@ defmodule ColumbaTest do
       refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
-    test "reports a notification whose push crashes and keeps the others", %{pool: pool} do
-      malformed = %Notification{device_token: nil}
-      push = Task.async(fn -> Columba.push_many(pool, [malformed, addressed("aaa2")]) end)
-      {peer, request} = next_request()
-      :ok = answer_by_path(peer, request)
+    test "returns rejected for a malformed notification and delivers the others",
+         %{pool: pool} do
+      payload = %{"aps" => %{"alert" => "body-marker"}}
+      malformed = %Notification{device_token: nil, topic: "topic-marker", payload: payload}
+      notifications = [malformed, addressed("aaa2")]
+
+      {results, log} =
+        with_log(fn ->
+          push = Task.async(fn -> Columba.push_many(pool, notifications) end)
+          {peer, request} = next_request()
+          :ok = answer_by_path(peer, request)
+
+          Task.await(push)
+        end)
 
       assert [
                {:error,
-                %Error{class: :unconfirmed, reason: :exit, detail: {:function_clause, _stack}}},
+                %Error{
+                  class: :rejected,
+                  reason: :invalid_notification,
+                  detail: {:invalid_notification, :device_token}
+                }},
                {:ok, %Receipt{id: "id-aaa2"}}
-             ] = Task.await(push)
-    end
+             ] = results
 
-    test "logs nothing of a notification whose push crashes", %{pool: pool} do
-      payload = %{"aps" => %{"alert" => "body-marker"}}
-      malformed = %Notification{device_token: nil, topic: "topic-marker", payload: payload}
-
-      log =
-        capture_log(fn ->
-          assert [{:error, %Error{class: :unconfirmed, reason: :exit}}] =
-                   Columba.push_many(pool, [malformed])
-        end)
-
-      assert log =~ "terminating"
       refute log =~ "marker"
     end
 
@@ -442,6 +472,16 @@ defmodule ColumbaTest do
       assert attempts >= 1
     end
 
+    test "the stop event of a malformed notification counts no round", context do
+      %{pool: pool, telemetry: telemetry} = context
+      malformed = %{notification() | device_token: nil}
+
+      assert {:error, %Error{class: :rejected} = error} = Columba.push(pool, malformed)
+
+      assert_receive {[:columba, :push, :stop], ^telemetry, %{duration: _},
+                      %{pool: ^pool, outcome: :rejected, error: ^error, attempts: 0}}
+    end
+
     test "push_many/3 emits one stop event for each notification", context do
       %{pool: pool, telemetry: telemetry} = context
       notifications = for suffix <- ["aaa1", "aaa2"], do: addressed(suffix)
@@ -492,23 +532,6 @@ defmodule ColumbaTest do
       :ok = ScriptedServer.respond(peer, request.stream, 200, [{"apns-id", "id-1"}], "")
 
       assert Task.await(push) == {:ok, %Receipt{id: "id-1"}}
-    end
-
-    test "shows nothing of the authorization or of a notification it has no request for",
-         context do
-      %{authorized: pool, source: source} = context
-      send(source, {:answer, {:ok, "bearer header-marker", 60_000}})
-      foreign = fcm_notification()
-
-      {results, log} = with_log(fn -> Columba.push_many(pool, [foreign]) end)
-
-      assert [{:error, %Error{class: :unconfirmed, reason: :exit} = error}] = results
-      returned = inspect(error, limit: :infinity, printable_limit: :infinity)
-      refute returned =~ "header-marker"
-      refute returned =~ "FCM Message"
-      assert log =~ "terminating"
-      refute log =~ "header-marker"
-      refute log =~ "FCM Message"
     end
 
     test "waits for the first authorization before posting", context do
@@ -664,6 +687,60 @@ defmodule ColumbaTest do
     test "returns unavailable at the timeout", %{bare: pool} do
       assert {:error, %Error{class: :unavailable, reason: :no_connection}} =
                Columba.push(pool, notification(), timeout: 100)
+    end
+
+    test "returns rejected for a malformed notification without waiting", %{bare: pool} do
+      malformed = %{notification() | device_token: nil}
+      started_at = System.monotonic_time(:millisecond)
+
+      assert {:error, %Error{class: :rejected, reason: :invalid_notification}} =
+               Columba.push(pool, malformed, timeout: 2_000)
+
+      assert System.monotonic_time(:millisecond) - started_at < 1_000
+    end
+  end
+
+  describe "push_many/3 through a service that raises" do
+    setup context do
+      listener = ScriptedServer.listen()
+      pool = Module.concat(context.module, "Raising" <> Atom.to_string(context.test))
+      config = pool_config(pool, listener, 1)
+      start_supervised!({Pool, %{config | service: Columba.RaisingService}}, id: :raising)
+      _peer = ScriptedServer.accept(listener)
+
+      %{raising: pool}
+    end
+
+    test "reports a notification whose push crashes and delivers the others",
+         %{raising: pool} do
+      raising = %{addressed("aaa1") | topic: "raise"}
+      push = Task.async(fn -> Columba.push_many(pool, [raising, addressed("aaa2")]) end)
+      {peer, request} = next_request()
+      :ok = answer_by_path(peer, request)
+
+      assert [
+               {:error,
+                %Error{
+                  class: :unconfirmed,
+                  reason: :exit,
+                  detail: {%RuntimeError{message: "the service raised"}, _stack}
+                }},
+               {:ok, %Receipt{id: "id-aaa2"}}
+             ] = Task.await(push)
+    end
+
+    test "logs nothing of a notification whose push crashes", %{raising: pool} do
+      payload = %{"aps" => %{"alert" => "body-marker"}}
+      raising = %Notification{device_token: "token-marker", topic: "raise", payload: payload}
+
+      log =
+        capture_log(fn ->
+          assert [{:error, %Error{class: :unconfirmed, reason: :exit}}] =
+                   Columba.push_many(pool, [raising])
+        end)
+
+      assert log =~ "terminating"
+      refute log =~ "marker"
     end
   end
 end

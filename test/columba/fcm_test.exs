@@ -41,7 +41,8 @@ defmodule Columba.FCMTest do
           }
         })
 
-      {path, headers, body} = FCM.request(notification, %{project: "myproject-b5ae1"})
+      assert {:ok, {path, headers, body}} =
+               FCM.request(notification, %{project: "myproject-b5ae1"})
 
       assert path == "/v1/projects/myproject-b5ae1/messages:send"
       assert headers == [{"content-type", "application/json"}]
@@ -61,7 +62,7 @@ defmodule Columba.FCMTest do
       test "addresses a #{kind} target under its own message key" do
         notification = Notification.new({unquote(kind), "target-value"})
 
-        {_path, _headers, body} = FCM.request(notification, %{project: "p"})
+        assert {:ok, {_path, _headers, body}} = FCM.request(notification, %{project: "p"})
 
         assert JSON.decode!(IO.iodata_to_binary(body)) == %{
                  "message" => %{unquote(Atom.to_string(kind)) => "target-value"}
@@ -72,14 +73,14 @@ defmodule Columba.FCMTest do
     test "percent-encodes a project that is no path segment" do
       notification = Notification.new({:topic, "weather"})
 
-      assert {"/v1/projects/my%20project%0A/messages:send", _headers, _body} =
+      assert {:ok, {"/v1/projects/my%20project%0A/messages:send", _headers, _body}} =
                FCM.request(notification, %{project: "my project\n"})
     end
 
     test "asks for validation alone when validate_only is set" do
       notification = %Notification{target: {:topic, "weather"}, validate_only: true}
 
-      {_path, _headers, body} = FCM.request(notification, %{project: "p"})
+      assert {:ok, {_path, _headers, body}} = FCM.request(notification, %{project: "p"})
 
       assert JSON.decode!(IO.iodata_to_binary(body)) == %{
                "validate_only" => true,
@@ -87,12 +88,27 @@ defmodule Columba.FCMTest do
              }
     end
 
-    test "raises for a notification without a target and leaves it out of the message" do
-      untargeted = %Notification{target: nil, message: %{"data" => %{"k" => "data-marker"}}}
-      error = assert_raise ArgumentError, fn -> FCM.request(untargeted, %{project: "p"}) end
+    test "names no field for a notification of another service" do
+      foreign = Columba.APNS.Notification.new("00fc13ad", "com.example.MyApp")
 
-      assert Exception.message(error) ==
-               "expected a %Columba.FCM.Notification{} with a {kind, value} target"
+      assert FCM.request(foreign, %{project: "p"}) == {:error, nil}
+    end
+
+    for {field, value} <- [
+          target: nil,
+          target: {:token, 1234},
+          target: {"token", "registration"},
+          target: {:token, <<0xFF>>},
+          message: "text",
+          message: %{"data" => {:key, "value"}},
+          validate_only: "true"
+        ] do
+      test "names the #{field} field for #{inspect(value)}" do
+        valid = Notification.new({:topic, "weather"})
+        malformed = Map.put(valid, unquote(field), unquote(Macro.escape(value)))
+
+        assert FCM.request(malformed, %{project: "p"}) == {:error, unquote(field)}
+      end
     end
   end
 

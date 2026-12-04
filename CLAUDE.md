@@ -29,7 +29,7 @@ Internal modules are `@moduledoc false`. Their roles:
 | `Columba.Connection` | `:gen_statem` over one Mint HTTP/2 socket |
 | `Columba.Router` | picks a connection from the registry entries |
 | `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
-| `Columba.Service` | behaviour (`request/2`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement |
+| `Columba.Service` | behaviour (`request/2`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement, and `encode/1` for their JSON bodies |
 | `Columba.Options` | tuning schema shared by both services, and the pool config they build |
 | `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial`, `Columba.FieldValue` | pure functions |
 
@@ -68,9 +68,13 @@ Internal modules are `@moduledoc false`. Their roles:
 
   A `function_clause` error carries its arguments into the crash report and
   into the `detail` of the `:exit` error `push_many/3` returns.
-  `Service.request/2` takes no authorization and ends in a clause that
-  raises `ArgumentError` with a fixed message. `Columba.post/3` adds the
+  `Service.request/2` takes no authorization, and `Columba.post/3` adds the
   header to the built request.
+- **A notification makes a request or a `:rejected` result.**
+  `Service.request/2` is total: it answers `{:error, field}` for a field of
+  another type, for a body `Service.encode/1` has no JSON for, and for any
+  other term. `Columba.deliver/2` builds the request once, before the first
+  round, and returns `:invalid_notification` with zero attempts.
 - **Vendor texts are the source of the tables.** `Columba.APNS.response/3` and
   `Columba.FCM.response/3` name the pages their reasons and waits come from.
   Read the page before changing a row.
@@ -95,6 +99,9 @@ Internal modules are `@moduledoc false`. Their roles:
   takes the `duration` or `silence` validator of `Columba.Options`.
 - `transport_opts` in a hand-built config is a zero-arity function. The
   `config/2` helper of `connection_test.exs` wraps the keyword it is given.
+- `Columba.RaisingService` (`test/support`) raises for a notification whose
+  topic is `"raise"` and is `Columba.APNS` otherwise. A pool configured
+  with it crashes a push task on demand.
 - A crash report test corrupts the state with `:sys.replace_state/2`, sends
   the event that crashes and reads the report with `capture_log/1`. A state
   test inspects `:sys.get_state/1` with `limit: :infinity`.

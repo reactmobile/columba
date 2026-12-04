@@ -117,6 +117,12 @@ defmodule Columba do
   posted again while the wait fits the budget. Each further wait is at least
   twice the one before it.
 
+  A notification the pool's service has no request for returns `:rejected`
+  with `reason: :invalid_notification`, and nothing is sent.
+
+  Its `detail` is `{:invalid_notification, field}`. `field` names the field
+  at fault, and is `nil` for a notification of another service.
+
   Raises `ArgumentError` when no pool runs under `pool`, and
   `NimbleOptions.ValidationError` for an option outside the list above.
   """
@@ -198,15 +204,31 @@ defmodule Columba do
   end
 
   defp deliver(notification, plan) do
-    metadata = %{pool: plan.pool, service: plan.static.service}
-    push = Map.put(plan, :notification, notification)
+    %{service: service, service_config: service_config} = plan.static
+    metadata = %{pool: plan.pool, service: service}
 
     :telemetry.span([:columba, :push], metadata, fn ->
-      {result, attempts} = attempt(push)
+      {result, attempts} =
+        notification
+        |> service.request(service_config)
+        |> start(plan)
+
       summary = summary(result, attempts)
 
       {result, Map.merge(metadata, summary)}
     end)
+  end
+
+  defp start({:ok, request}, plan) do
+    plan
+    |> Map.put(:request, request)
+    |> attempt()
+  end
+
+  defp start({:error, field}, _plan) do
+    error = local_error(:rejected, {:invalid_notification, field})
+
+    {{:error, error}, 0}
   end
 
   defp summary({:ok, _receipt}, attempts), do: %{outcome: :ok, error: nil, attempts: attempts}
@@ -255,8 +277,7 @@ defmodule Columba do
   end
 
   defp post(connection, push, authorization) do
-    %{service: service, service_config: service_config} = push.static
-    {path, headers, body} = service.request(push.notification, service_config)
+    {path, headers, body} = push.request
     authorized = authorize(headers, authorization)
     now = System.monotonic_time(:millisecond)
     send_by = min(now + push.attempt_timeout, push.deadline)

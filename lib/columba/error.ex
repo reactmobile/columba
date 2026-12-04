@@ -6,8 +6,9 @@ defmodule Columba.Error do
 
     * `:invalid_token` - the service reports the device token as invalid or
       unregistered. The sender drops the token.
-    * `:rejected` - the service refused the notification or the credentials.
-      The same input fails the same way on a later attempt.
+    * `:rejected` - the service refused the notification or the credentials,
+      or the pool's service has no request for the notification. The same
+      input fails the same way on a later attempt.
     * `:unavailable` - the service did not process the notification. A later
       attempt is safe.
     * `:unconfirmed` - the notification went out on a connection and no verdict

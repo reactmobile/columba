@@ -29,6 +29,7 @@ defmodule Columba.APNS do
   alias Columba.Options
   alias Columba.Pool
   alias Columba.Receipt
+  alias Columba.Service
 
   @server_error_retry_ms :timer.minutes(15)
 
@@ -82,6 +83,8 @@ defmodule Columba.APNS do
   @tuning Options.tuning()
   @options @service_options ++ @tuning
   @schema NimbleOptions.new!(@options)
+
+  @checked [:device_token, :push_type, :expiration, :priority, :payload]
 
   @reasons %{
     "BadCollapseId" => {:bad_collapse_id, :rejected},
@@ -148,13 +151,43 @@ defmodule Columba.APNS do
 
   The device token is percent-encoded into the path.
 
-  Raises `ArgumentError` for anything but a `Columba.APNS.Notification`.
+  Answers `{:error, field}` for a field of another type than
+  `t:Columba.APNS.Notification.t/0` gives it, and for a payload that
+  `Columba.Service.encode/1` has no JSON for.
+
+  Answers `{:error, nil}` for a term that is no `Columba.APNS.Notification`.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, _config) do
+    notification
+    |> Map.take(@checked)
+    |> Enum.find(&mistyped?/1)
+    |> build(notification)
+  end
+
+  def request(_other, _config), do: {:error, nil}
+
+  defp mistyped?({:device_token, value}), do: not is_binary(value)
+  defp mistyped?({:push_type, value}), do: not is_atom(value)
+  defp mistyped?({:payload, value}), do: not is_map(value)
+
+  defp mistyped?({field, value}) when field in [:expiration, :priority] do
+    not (is_nil(value) or is_integer(value))
+  end
+
+  defp build({field, _value}, _notification), do: {:error, field}
+
+  defp build(nil, notification) do
+    notification.payload
+    |> Service.encode()
+    |> assemble(notification)
+  end
+
+  defp assemble(:error, _notification), do: {:error, :payload}
+
+  defp assemble({:ok, body}, notification) do
     segment = URI.encode(notification.device_token, &URI.char_unreserved?/1)
     path = "/3/device/" <> segment
-    body = JSON.encode_to_iodata!(notification.payload)
     push_type = Atom.to_string(notification.push_type)
     expiration = text(notification.expiration)
     priority = text(notification.priority)
@@ -170,12 +203,7 @@ defmodule Columba.APNS do
       ]
       |> Enum.reject(&match?({_name, nil}, &1))
 
-    {path, headers, body}
-  end
-
-  def request(_other, _config) do
-    # A `function_clause` error prints its arguments in the crash report.
-    raise ArgumentError, "expected a %Columba.APNS.Notification{}"
+    {:ok, {path, headers, body}}
   end
 
   @doc """

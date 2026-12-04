@@ -181,8 +181,7 @@ defmodule Columba.APNSTest do
         payload: %{"aps" => %{"alert" => "Hello"}}
       }
 
-      {path, headers, body} = APNS.request(notification, %{})
-
+      assert {:ok, {path, headers, body}} = APNS.request(notification, %{})
       assert path == "/3/device/" <> @device_token
 
       assert headers == [
@@ -202,20 +201,39 @@ defmodule Columba.APNSTest do
         payload: %{"aps" => %{"alert" => "Hello"}}
       }
 
-      assert {_path, [{"apns-push-type", "alert"}], _body} = APNS.request(notification, %{})
+      assert {:ok, {_path, [{"apns-push-type", "alert"}], _body}} =
+               APNS.request(notification, %{})
     end
 
-    test "raises for a notification of another service and leaves it out of the message" do
-      foreign = Columba.FCM.Notification.new({:token, "registration-marker"})
-      error = assert_raise ArgumentError, fn -> APNS.request(foreign, %{}) end
+    test "names no field for a notification of another service" do
+      foreign = Columba.FCM.Notification.new({:token, "registration"})
 
-      assert Exception.message(error) == "expected a %Columba.APNS.Notification{}"
+      assert APNS.request(foreign, %{}) == {:error, nil}
+    end
+
+    for {field, value} <- [
+          device_token: nil,
+          device_token: 1234,
+          push_type: "alert",
+          expiration: "0",
+          priority: 10.0,
+          payload: "text",
+          payload: %{"aps" => {:alert, "Hello"}},
+          payload: %{"aps" => %{"alert" => <<0xFF>>}}
+        ] do
+      test "names the #{field} field for #{inspect(value)}" do
+        valid = %Notification{device_token: @device_token}
+        malformed = Map.put(valid, unquote(field), unquote(Macro.escape(value)))
+
+        assert APNS.request(malformed, %{}) == {:error, unquote(field)}
+      end
     end
 
     test "percent-encodes a device token that is no path segment" do
       notification = %Notification{device_token: "ab cd/ef\n"}
 
-      assert {"/3/device/ab%20cd%2Fef%0A", _headers, _body} = APNS.request(notification, %{})
+      assert {:ok, {"/3/device/ab%20cd%2Fef%0A", _headers, _body}} =
+               APNS.request(notification, %{})
     end
 
     test "sends the collapse id and the push type as header text" do
@@ -226,7 +244,7 @@ defmodule Columba.APNSTest do
         collapse_id: "session-1"
       }
 
-      assert {_path, headers, _body} = APNS.request(notification, %{})
+      assert {:ok, {_path, headers, _body}} = APNS.request(notification, %{})
 
       assert headers == [
                {"apns-push-type", "voip"},

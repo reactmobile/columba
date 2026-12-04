@@ -28,6 +28,8 @@ defmodule Columba.Telemetry do
   ends with a verdict, with a request no connection sent, or with no
   connection or authorization to use.
 
+  `:attempts` is `0` for a notification the service has no request for.
+
   ## Connection
 
   Every event carries the metadata `:pool`, `:slot` and `:endpoint`: the

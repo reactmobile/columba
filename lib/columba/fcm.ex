@@ -31,6 +31,7 @@ defmodule Columba.FCM do
   alias Columba.Pool
   alias Columba.Receipt
   alias Columba.RetryAfter
+  alias Columba.Service
 
   @service_options [
     name: [
@@ -72,6 +73,8 @@ defmodule Columba.FCM do
   @schema NimbleOptions.new!(@options)
 
   @fcm_error "type.googleapis.com/google.firebase.fcm.v1.FcmError"
+
+  @checked [:target, :message, :validate_only]
 
   @first_retry_ms 1_000
   @quota_retry_ms :timer.minutes(1)
@@ -125,27 +128,49 @@ defmodule Columba.FCM do
 
   `config.project` is the Firebase project ID, percent-encoded into the path.
 
-  Raises `ArgumentError` for anything but a `Columba.FCM.Notification` with
-  a `{kind, value}` target.
+  Answers `{:error, field}` for a field of another type than
+  `t:Columba.FCM.Notification.t/0` gives it, and `{:error, :message}` for a
+  message that `Columba.Service.encode/1` has no JSON for.
+
+  Answers `{:error, nil}` for a term that is no `Columba.FCM.Notification`.
   """
   @impl Columba.Service
-  def request(%Notification{target: {kind, value}} = notification, %{project: project}) do
-    segment = URI.encode(project, &URI.char_unreserved?/1)
-    path = "/v1/projects/" <> segment <> "/messages:send"
+  def request(%Notification{} = notification, %{project: project}) do
+    notification
+    |> Map.take(@checked)
+    |> Enum.find(&mistyped?/1)
+    |> build(notification, project)
+  end
+
+  def request(_other, _config), do: {:error, nil}
+
+  defp mistyped?({:target, {kind, value}}) when is_atom(kind) and is_binary(value) do
+    not String.valid?(value)
+  end
+
+  defp mistyped?({:target, _other}), do: true
+  defp mistyped?({:message, value}), do: not is_map(value)
+  defp mistyped?({:validate_only, value}), do: not is_boolean(value)
+
+  defp build({field, _value}, _notification, _project), do: {:error, field}
+
+  defp build(nil, %Notification{target: {kind, value}} = notification, project) do
     key = Atom.to_string(kind)
     message = Map.put(notification.message, key, value)
 
-    body =
-      %{"message" => message}
-      |> put_validate_only(notification.validate_only)
-      |> JSON.encode_to_iodata!()
-
-    {path, [{"content-type", "application/json"}], body}
+    %{"message" => message}
+    |> put_validate_only(notification.validate_only)
+    |> Service.encode()
+    |> assemble(project)
   end
 
-  def request(_other, _config) do
-    # A `function_clause` error prints its arguments in the crash report.
-    raise ArgumentError, "expected a %Columba.FCM.Notification{} with a {kind, value} target"
+  defp assemble(:error, _project), do: {:error, :message}
+
+  defp assemble({:ok, body}, project) do
+    segment = URI.encode(project, &URI.char_unreserved?/1)
+    path = "/v1/projects/" <> segment <> "/messages:send"
+
+    {:ok, {path, [{"content-type", "application/json"}], body}}
   end
 
   @doc """
