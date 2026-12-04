@@ -59,7 +59,7 @@ takes `{:https, host, port}` and replaces the host, for example
 | Value | Effect |
 |---|---|
 | `{:service_account, account}` | `account` is the service account key file, as JSON text or as a decoded map. The pool signs an RS256 assertion, exchanges it at the account's `token_uri` and replaces the access token at five sixths of its lifetime. |
-| `{:source, fun}` | `fun` is a zero-arity function that returns `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`. The pool calls it for each token. |
+| `{:source, fun}` | `fun` is a zero-arity function that returns `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`. The pool calls it for each token. A header with a line break or a NUL in it, or with a space or tab at either end, counts as a failed run. |
 
 `:project` names the Firebase project. With a service account it defaults to
 the account's `project_id`.

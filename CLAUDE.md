@@ -31,7 +31,7 @@ Internal modules are `@moduledoc false`. Their roles:
 | `Columba.Authorization` | `:gen_statem` that runs the credential source and publishes the header |
 | `Columba.Service` | behaviour (`request/2`, `response/3`) that `Columba.APNS` and `Columba.FCM` implement |
 | `Columba.Options` | tuning schema shared by both services, and the pool config they build |
-| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial` | pure functions |
+| `Columba.Backoff`, `Columba.RetryAfter`, `Columba.JWS`, `Columba.Dial`, `Columba.FieldValue` | pure functions |
 
 ## Invariants
 

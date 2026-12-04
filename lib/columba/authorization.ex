@@ -4,6 +4,7 @@ defmodule Columba.Authorization do
   @behaviour :gen_statem
 
   alias Columba.Backoff
+  alias Columba.FieldValue
 
   @reply_grace_ms 1_000
 
@@ -15,6 +16,9 @@ defmodule Columba.Authorization do
 
   A lifetime that ends after the last time the runtime sets a timer for is
   an answer outside this contract.
+
+  So is a header value with a NUL, LF or CR in it, or with a space or tab
+  at either end: RFC 9113 section 8.2.1 excludes them from a field value.
   """
   @type source :: (-> {:ok, String.t(), pos_integer()} | {:error, term()})
 
@@ -252,9 +256,12 @@ defmodule Columba.Authorization do
   # prints without the authorization it closes over. An answer outside the
   # source contract may contain a credential.
   defp sealed({:ok, authorization, lifetime}, now, longest)
-       when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 and
-              lifetime <= longest do
-    {:ok, fn -> authorization end, lifetime, now}
+       when is_integer(lifetime) and lifetime > 0 and lifetime <= longest do
+    if FieldValue.valid?(authorization) do
+      {:ok, fn -> authorization end, lifetime, now}
+    else
+      {:error, :bad_return}
+    end
   end
 
   defp sealed({:error, reason}, _now, _longest), do: {:error, reason}

@@ -61,6 +61,8 @@ defmodule Columba.FCM do
           dials with the pool's `:transport_opts`.
         * `{:source, fun}` calls `fun` for each token. It returns
           `{:ok, "Bearer " <> token, lifetime_ms}` or `{:error, reason}`.
+          A header with a line break or a NUL in it, or with a space or
+          tab at either end, counts as a failed run.
       """
     ]
   ]
