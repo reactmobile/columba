@@ -102,6 +102,7 @@ defmodule Columba.FCMTest do
           target: {"token", "registration"},
           target: {:token, <<0xFF>>},
           message: "text",
+          message: ~D[2024-01-01],
           message: %{"data" => {:key, "value"}},
           validate_only: "true"
         ] do

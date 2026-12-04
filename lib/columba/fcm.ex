@@ -132,7 +132,7 @@ defmodule Columba.FCM do
 
     * a field the struct lacks
     * a `target` that is no `{atom, string}` pair
-    * a `message` that is no map, or has no JSON encoding
+    * a `message` that is a struct or no map, or has no JSON encoding
     * a `validate_only` that is no boolean
 
   A field of the right type goes to FCM as given, and FCM answers for
@@ -156,7 +156,7 @@ defmodule Columba.FCM do
   end
 
   defp invalid?(_notification, :target), do: true
-  defp invalid?(%{message: value}, :message), do: not is_map(value)
+  defp invalid?(%{message: value}, :message), do: not is_non_struct_map(value)
   defp invalid?(%{validate_only: value}, :validate_only), do: not is_boolean(value)
 
   defp build(nil, %Notification{target: {kind, value}} = notification, project) do
