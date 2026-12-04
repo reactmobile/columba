@@ -45,11 +45,16 @@ defmodule Columba do
   @longest_pause_ms 500
   @batch_grace_ms 5_000
 
+  # `receive` waits `0xFFFFFFFF` milliseconds at most. Every wait of a push
+  # is its timeout plus a grace of `@batch_grace_ms` or less.
+  @longest_timeout_ms 0xFFFFFFFF - @batch_grace_ms
+
   @push_options [
     timeout: [
-      type: :pos_integer,
+      type: {:in, 1..@longest_timeout_ms},
+      type_doc: "`t:pos_integer/0`",
       default: 10_000,
-      doc: "The whole budget in milliseconds."
+      doc: "The whole budget in milliseconds, `4_294_962_295` at most."
     ],
     attempt_timeout: [
       type: :pos_integer,

@@ -150,7 +150,7 @@ results = Columba.push_many(MyApp.APNS, notifications, timeout: 10_000, max_conc
 
 | Option | Default | Meaning |
 |---|---|---|
-| `:timeout` | `10_000` | The whole budget in milliseconds. `push_many/3` runs every notification under one budget counted from the call. |
+| `:timeout` | `10_000` | The whole budget in milliseconds, `4_294_962_295` at most. `push_many/3` runs every notification under one budget counted from the call. |
 | `:attempt_timeout` | a third of `:timeout` | Milliseconds one connection has to send the request. |
 | `:delivery` | `:at_most_once` | `:at_most_once` or `:at_least_once`. |
 | `:max_concurrency` | `1_000` | `push_many/3` only. Notifications under way at once. |

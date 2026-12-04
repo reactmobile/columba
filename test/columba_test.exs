@@ -245,6 +245,14 @@ defmodule ColumbaTest do
       end
     end
 
+    test "raises for a timeout longer than receive waits and posts nothing", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError, ~r/invalid value for :timeout option/, fn ->
+        Columba.push(pool, notification(), timeout: 4_294_967_296)
+      end
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
     test "raises for an attempt_timeout of zero", %{pool: pool} do
       assert_raise NimbleOptions.ValidationError,
                    ~r/invalid value for :attempt_timeout option/,
@@ -333,6 +341,14 @@ defmodule ColumbaTest do
       assert_raise ArgumentError, fn ->
         Columba.push_many(ColumbaTest.NeverStarted, [notification()])
       end
+    end
+
+    test "raises for a timeout longer than receive waits and posts nothing", %{pool: pool} do
+      assert_raise NimbleOptions.ValidationError, ~r/invalid value for :timeout option/, fn ->
+        Columba.push_many(pool, [notification()], timeout: 4_294_967_296)
+      end
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
     end
 
     test "raises for a max_concurrency of zero", %{pool: pool} do
