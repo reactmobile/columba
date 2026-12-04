@@ -57,7 +57,9 @@ Internal modules are `@moduledoc false`. Their roles:
 - **Secrets stay out of inspected terms.** Error messages, telemetry and log
   lines carry no key, token or raw credential-source answer. Child specs and
   process state print in supervisor and crash reports, so socket options sit
-  in the pool config as a function that the dial task calls.
+  in the pool config as a function that the dial task calls. A crash report
+  prints the event queue too, so `Connection.request/4` casts the request as
+  a function that the connection calls when it posts.
 - **Vendor texts are the source of the tables.** `Columba.APNS.response/3` and
   `Columba.FCM.response/3` name the pages their reasons and waits come from.
   Read the page before changing a row.

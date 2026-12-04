@@ -125,9 +125,12 @@ defmodule Columba.Connection do
     {:error, :rejected, {:invalid_header, name}}
   end
 
-  defp submit(nil, connection, {path, headers, body}, send_by, reply_by) do
+  # A crash report prints the connection's event queue and state. A function
+  # prints without the request it closes over.
+  defp submit(nil, connection, request, send_by, reply_by) do
     alias = Process.monitor(connection, alias: :reply_demonitor)
-    :gen_statem.cast(connection, {:request, alias, path, headers, body, send_by, reply_by})
+    sealed = fn -> request end
+    :gen_statem.cast(connection, {:request, alias, sealed, send_by, reply_by})
     now = System.monotonic_time(:millisecond)
     wait = max(reply_by - now, 0) + @reply_grace_ms
 
@@ -254,19 +257,14 @@ defmodule Columba.Connection do
     undialed(data, {:exit, reason})
   end
 
-  defp transition(
-         :cast,
-         {:request, alias, _path, _headers, _body, _send_by, _reply_by},
-         :draining,
-         _data
-       ) do
+  defp transition(:cast, {:request, alias, _sealed, _send_by, _reply_by}, :draining, _data) do
     reply(alias, {:error, :not_sent, :draining})
 
     :keep_state_and_data
   end
 
-  defp transition(:cast, {:request, alias, path, headers, body, send_by, reply_by}, state, data) do
-    queued = %{path: path, headers: headers, body: body, send_by: send_by, reply_by: reply_by}
+  defp transition(:cast, {:request, alias, sealed, send_by, reply_by}, state, data) do
+    queued = %{request: sealed, send_by: send_by, reply_by: reply_by}
 
     data = %{
       data
@@ -650,8 +648,9 @@ defmodule Columba.Connection do
 
   defp post(data, alias, queued, actions, _now) do
     unqueued = {{:timeout, {:send_by, alias}}, :cancel}
+    {path, headers, body} = queued.request.()
 
-    case HTTP2.request(data.mint, "POST", queued.path, queued.headers, queued.body) do
+    case HTTP2.request(data.mint, "POST", path, headers, body) do
       {:ok, mint, ref} ->
         stream = %{alias: alias, status: nil, headers: [], body: []}
         expiry = {{:timeout, {:reply_by, ref}}, queued.reply_by, :expired, [abs: true]}

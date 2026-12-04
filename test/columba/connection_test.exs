@@ -2,6 +2,7 @@ defmodule Columba.ConnectionTest do
   use ExUnit.Case, async: true
 
   import Columba.Eventually
+  import ExUnit.CaptureLog
 
   alias Columba.Connection
   alias Columba.Relay
@@ -1069,6 +1070,45 @@ defmodule Columba.ConnectionTest do
 
       refute shown =~ "socket-marker"
     end
+
+    test "shows nothing of a queued request", context do
+      connection = start_connection(context)
+      _call = async_request(connection, "/3/device/path-marker", marked())
+      wait_until(fn -> map_size(data(connection).queued) == 1 end)
+
+      shown =
+        connection
+        |> :sys.get_state()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      refute shown =~ "marker"
+    end
+  end
+
+  describe "a connection that crashes" do
+    test "logs nothing of the request it was handling", context do
+      connection = start_connection(context)
+      _peer = ScriptedServer.accept(context.listener)
+      wait_until(fn -> state(connection) == :ready end)
+      :sys.replace_state(connection, fn {state, data} -> {state, %{data | queue: nil}} end)
+
+      log =
+        capture_log(fn ->
+          call = async_request(connection, "/3/device/path-marker", marked())
+
+          assert {:error, :unconfirmed, {:connection_down, _reason}} = Task.await(call)
+        end)
+
+      assert log =~ "terminating"
+      refute log =~ "marker"
+    end
+  end
+
+  defp marked do
+    [
+      headers: [{"authorization", "bearer header-marker"}],
+      body: ~s({"aps":{"alert":"body-marker"}})
+    ]
   end
 
   describe "telemetry" do
