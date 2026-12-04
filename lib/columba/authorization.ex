@@ -85,7 +85,8 @@ defmodule Columba.Authorization do
 
   @impl :gen_statem
   def handle_event(:enter, _previous, :fetching, data) do
-    fetch = Task.Supervisor.async_nolink(data.config.tasks, data.config.source)
+    source = data.config.source
+    fetch = Task.Supervisor.async_nolink(data.config.tasks, fn -> run(source) end)
     overrun = {:state_timeout, data.config.source_timeout, :overrun}
 
     {:keep_state, %{data | fetch: fetch, fetched_at: System.monotonic_time()}, [overrun]}
@@ -110,12 +111,12 @@ defmodule Columba.Authorization do
 
   def handle_event(
         :info,
-        {ref, {:ok, authorization, lifetime}},
+        {ref, {:ok, sealed, lifetime}},
         :fetching,
         %{fetch: %Task{ref: ref}} = data
-      )
-      when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 do
+      ) do
     Process.demonitor(ref, [:flush])
+    authorization = sealed.()
     now = System.monotonic_time(:millisecond)
     refresh_at = now + div(lifetime * 5, 6)
     expire_at = now + lifetime
@@ -130,9 +131,8 @@ defmodule Columba.Authorization do
     {:next_state, :current, data, timers ++ answered}
   end
 
-  def handle_event(:info, {ref, answer}, :fetching, %{fetch: %Task{ref: ref}} = data) do
+  def handle_event(:info, {ref, {:error, failure}}, :fetching, %{fetch: %Task{ref: ref}} = data) do
     Process.demonitor(ref, [:flush])
-    failure = failure(answer)
 
     failed(data, failure)
   end
@@ -238,9 +238,22 @@ defmodule Columba.Authorization do
 
   defp since(started_at), do: System.monotonic_time() - started_at
 
-  # An answer outside the source contract may contain a credential.
-  defp failure({:error, reason}), do: reason
-  defp failure(_other), do: :bad_return
+  defp run(source) do
+    answer = source.()
+
+    sealed(answer)
+  end
+
+  # A crash report prints the event queue of this process, and a function
+  # prints without the authorization it closes over. An answer outside the
+  # source contract may contain a credential.
+  defp sealed({:ok, authorization, lifetime})
+       when is_binary(authorization) and is_integer(lifetime) and lifetime > 0 do
+    {:ok, fn -> authorization end, lifetime}
+  end
+
+  defp sealed({:error, reason}), do: {:error, reason}
+  defp sealed(_other), do: {:error, :bad_return}
 
   defp reply(alias, reply), do: send(alias, {alias, reply})
 end

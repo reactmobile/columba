@@ -63,6 +63,19 @@ defmodule Columba.AuthorizationTest do
     assert Authorization.fetch(registry, from_now(0)) == {:ok, "bearer first"}
   end
 
+  test "receives the source's answer with the authorization out of view", context do
+    %{registry: registry, config: config} = context
+    authorization = start_supervised!({Authorization, config})
+    :ok = :sys.log(authorization, true)
+
+    answer({:ok, "bearer header-marker", 60_000})
+    wait_until(fn -> published(registry) == {:ok, "bearer header-marker"} end)
+    {:ok, events} = :sys.log(authorization, :get)
+
+    assert [_event | _events] = events
+    refute inspect(events, limit: :infinity, printable_limit: :infinity) =~ "header-marker"
+  end
+
   describe "a restarted process" do
     test "keeps the authorization its predecessor published", context do
       %{registry: registry, config: config} = context

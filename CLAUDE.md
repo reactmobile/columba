@@ -55,11 +55,15 @@ Internal modules are `@moduledoc false`. Their roles:
   reports an error for a second provider token on one connection within 20
   minutes.
 - **Secrets stay out of inspected terms.** Error messages, telemetry and log
-  lines carry no key, token or raw credential-source answer. Child specs and
-  process state print in supervisor and crash reports, so socket options sit
-  in the pool config as a function that the dial task calls. A crash report
-  prints the event queue too, so `Connection.request/4` casts the request as
-  a function that the connection calls when it posts.
+  lines carry no key, token or raw credential-source answer. Supervisor and
+  crash reports print child specs, process state and event queues, and a
+  function prints without what it closes over. Three values cross as
+  zero-arity functions:
+  - the socket options in the pool config, called by the dial task;
+  - the request in the cast of `Connection.request/4`, called when the
+    connection posts it;
+  - the authorization in the answer of the source task, which also reduces
+    any other answer to `{:error, reason}` or `:bad_return`.
 - **Vendor texts are the source of the tables.** `Columba.APNS.response/3` and
   `Columba.FCM.response/3` name the pages their reasons and waits come from.
   Read the page before changing a row.
