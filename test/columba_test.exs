@@ -1,6 +1,8 @@
 defmodule ColumbaTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias Columba.APNS.Notification
   alias Columba.Error
   alias Columba.Pool
@@ -335,6 +337,20 @@ defmodule ColumbaTest do
                {:error, %Error{class: :unconfirmed, reason: :exit, detail: {:badarg, _stack}}},
                {:ok, %Receipt{id: "id-aaa2"}}
              ] = Task.await(push)
+    end
+
+    test "logs nothing of a notification whose push crashes", %{pool: pool} do
+      payload = %{"aps" => %{"alert" => "body-marker"}}
+      malformed = %Notification{device_token: nil, topic: "topic-marker", payload: payload}
+
+      log =
+        capture_log(fn ->
+          assert [{:error, %Error{class: :unconfirmed, reason: :exit}}] =
+                   Columba.push_many(pool, [malformed])
+        end)
+
+      assert log =~ "terminating"
+      refute log =~ "marker"
     end
 
     test "raises for a pool that was never started" do

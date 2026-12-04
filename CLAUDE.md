@@ -56,9 +56,10 @@ Internal modules are `@moduledoc false`. Their roles:
   minutes.
 - **Secrets stay out of inspected terms.** Error messages, telemetry and log
   lines carry no key, token or raw credential-source answer. Supervisor and
-  crash reports print child specs, process state and event queues, and a
-  function prints without what it closes over. Three values cross as
-  zero-arity functions:
+  crash reports print child specs, process state, event queues and the
+  arguments a task started with, and a function prints without what it
+  closes over. Four values cross as zero-arity functions:
+  - each notification handed to a `push_many/3` task;
   - the socket options in the pool config, called by the dial task;
   - the request in the cast of `Connection.request/4`, called when the
     connection posts it;

@@ -153,15 +153,26 @@ defmodule Columba do
     plan = plan(pool, opts)
     timeout = Keyword.fetch!(opts, :timeout)
     max_concurrency = Keyword.fetch!(opts, :max_concurrency)
+    sealed = Enum.map(notifications, &sealed/1)
 
     pool
     |> Pool.tasks()
-    |> Task.Supervisor.async_stream_nolink(notifications, &deliver(&1, plan),
+    |> Task.Supervisor.async_stream_nolink(sealed, &unsealed(&1, plan),
       max_concurrency: max_concurrency,
       timeout: timeout + @batch_grace_ms,
       on_timeout: :kill_task
     )
     |> Enum.map(&outcome/1)
+  end
+
+  # The crash report of a task prints the arguments it started with. A
+  # function prints without the notification it closes over.
+  defp sealed(notification), do: fn -> notification end
+
+  defp unsealed(sealed, plan) do
+    notification = sealed.()
+
+    deliver(notification, plan)
   end
 
   defp plan(pool, opts) do
