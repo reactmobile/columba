@@ -57,6 +57,10 @@ defmodule Columba.Telemetry do
   certificate or key file `:ssl` fails to read is `{:options, {name, path,
   {:error, posix}}}`.
 
+  A dial that crashed is `{kind, names}`. `kind` is `:exit`, `:error` or
+  `:throw`. `names` are the tags, the exception module, the first stack
+  frame and the call its reason names, with every other value left out.
+
   The `:reason` of a drain is `:goaway` after the server's GOAWAY and
   `:recycling` after `:max_consecutive_timeouts` unanswered requests.
 

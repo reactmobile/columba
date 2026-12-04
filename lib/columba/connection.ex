@@ -407,6 +407,8 @@ defmodule Columba.Connection do
     with {:ok, mint} <- HTTP2.connect(scheme, host, port, opts) do
       HTTP2.controlling_process(mint, owner)
     end
+  catch
+    kind, reason -> {:error, Dial.crash(kind, reason, __STACKTRACE__)}
   end
 
   defp abort(data, mint, error) do

@@ -136,6 +136,10 @@ Internal modules are `@moduledoc false`. Their roles:
 - `:ssl` returns a refused option with its value (`{:options, {:key, pem}}`)
   and a key file with its decoded entries. `Columba.Dial.reason/1` reports
   the option's name alone. Pass every `connect` error through it.
+- `:ssl.connect/4` exits with the terms its process crashed on. For an
+  inline key that fails to decode as its type, they include key bytes. The
+  dial task catches every crash and answers `Columba.Dial.crash/3`: the
+  kind and the names in the reason.
 - HPAX raises for a header name or value that is no string, inside the
   process that calls `Mint.HTTP2.request/5`. `Connection.request/4` checks
   both in the caller and answers `:rejected`.

@@ -1320,6 +1320,71 @@ defmodule Columba.ConnectionTest do
     end
   end
 
+  describe "a dial that crashes" do
+    setup do
+      events = [[:columba, :connection, :dial_error]]
+      telemetry = :telemetry_test.attach_event_handlers(self(), events)
+      on_exit(fn -> :telemetry.detach(telemetry) end)
+
+      %{telemetry: telemetry}
+    end
+
+    test "reports the names in its exit reason and none of the values", context do
+      %{telemetry: telemetry, registry: registry} = context
+      stack = [{:ssl_config, :init_private_key, 3, [file: ~c"ssl_config.erl", line: 100]}]
+      call = {:gen_statem, :call, [self(), {:start, 10_000}, :infinity]}
+      reason = {{{:badmatch, {:error, "key-marker"}}, stack}, call}
+      outline = {{:badmatch, {:ssl_config, :init_private_key, 3}}, {:gen_statem, :call, 3}}
+
+      config =
+        context
+        |> unsealed([])
+        |> Map.put(:transport_opts, fn -> exit(reason) end)
+
+      log =
+        capture_log(fn ->
+          connection = start_supervised!({Connection, config})
+
+          assert_receive {[:columba, :connection, :dial_error], ^telemetry, _measurements,
+                          %{pool: ^registry, reason: {:exit, ^outline}}},
+                         1_000
+
+          request = {"/3/device/aa", [], "{}"}
+          send_by = from_now(50)
+
+          assert Connection.request(connection, request, send_by, send_by) ==
+                   {:error, :not_sent, {:deadline, {:exit, outline}}}
+
+          dialing = :sys.get_state(connection)
+          refute inspect(dialing, limit: :infinity, printable_limit: :infinity) =~ "key-marker"
+        end)
+
+      refute log =~ "key-marker"
+    end
+
+    test "reports an exception by its module and the frame that raised it", context do
+      %{telemetry: telemetry, registry: registry} = context
+
+      config =
+        context
+        |> unsealed([])
+        |> Map.put(:transport_opts, fn -> raise ArgumentError, "got: key-marker" end)
+
+      log =
+        capture_log(fn ->
+          _connection = start_supervised!({Connection, config})
+
+          assert_receive {[:columba, :connection, :dial_error], ^telemetry, _measurements,
+                          %{pool: ^registry, reason: {:error, {ArgumentError, frame}}}},
+                         1_000
+
+          assert {Columba.ConnectionTest, _function, 0} = frame
+        end)
+
+      refute log =~ "key-marker"
+    end
+  end
+
   describe "a dial that :ssl refuses for its options" do
     setup do
       pki = TestPKI.generate()
