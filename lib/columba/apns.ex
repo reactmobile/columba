@@ -25,6 +25,7 @@ defmodule Columba.APNS do
   alias Columba.APNS.Notification
   alias Columba.APNS.ProviderToken
   alias Columba.Error
+  alias Columba.FieldValue
   alias Columba.JWS
   alias Columba.Options
   alias Columba.Pool
@@ -84,7 +85,16 @@ defmodule Columba.APNS do
   @options @service_options ++ @tuning
   @schema NimbleOptions.new!(@options)
 
-  @checked [:device_token, :push_type, :expiration, :priority, :payload]
+  @checked [
+    :device_token,
+    :push_type,
+    :id,
+    :topic,
+    :collapse_id,
+    :expiration,
+    :priority,
+    :payload
+  ]
 
   @reasons %{
     "BadCollapseId" => {:bad_collapse_id, :rejected},
@@ -155,23 +165,38 @@ defmodule Columba.APNS do
   `t:Columba.APNS.Notification.t/0` gives it, and for a payload without a
   JSON encoding.
 
+  A header field with a NUL, LF or CR in it, or with a space or tab at
+  either end, answers the same. RFC 9113 section 8.2.1 excludes them from
+  a field value.
+
   Answers `{:error, nil}` for a term that is no `Columba.APNS.Notification`.
   """
   @impl Columba.Service
   def request(%Notification{} = notification, _config) do
     notification
     |> Map.take(@checked)
-    |> Enum.find(&mistyped?/1)
+    |> Enum.find(&invalid?/1)
     |> build(notification)
   end
 
   def request(_other, _config), do: {:error, nil}
 
-  defp mistyped?({:device_token, value}), do: not is_binary(value)
-  defp mistyped?({:push_type, value}), do: not is_atom(value)
-  defp mistyped?({:payload, value}), do: not is_map(value)
+  defp invalid?({:device_token, value}), do: not is_binary(value)
+  defp invalid?({:payload, value}), do: not is_map(value)
 
-  defp mistyped?({field, value}) when field in [:expiration, :priority] do
+  defp invalid?({:push_type, value}) when is_atom(value) do
+    text = Atom.to_string(value)
+
+    not FieldValue.valid?(text)
+  end
+
+  defp invalid?({:push_type, _other}), do: true
+
+  defp invalid?({field, value}) when field in [:id, :topic, :collapse_id] do
+    not (is_nil(value) or FieldValue.valid?(value))
+  end
+
+  defp invalid?({field, value}) when field in [:expiration, :priority] do
     not (is_nil(value) or is_integer(value))
   end
 

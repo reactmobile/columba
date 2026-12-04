@@ -199,15 +199,31 @@ defmodule ColumbaTest do
               }} = Columba.push(pool, notification())
     end
 
-    test "returns rejected for a notification field that is no string", %{pool: pool} do
+    test "returns rejected for a header field that is no string and posts nothing",
+         %{pool: pool} do
       malformed = %{notification() | collapse_id: 42}
 
       assert Columba.push(pool, malformed) ==
                {:error,
                 %Error{
                   class: :rejected,
-                  reason: :invalid_header,
-                  detail: {:invalid_header, "apns-collapse-id"}
+                  reason: :invalid_notification,
+                  detail: {:invalid_notification, :collapse_id}
+                }}
+
+      refute_receive {ScriptedServer, _peer, :request, _request}, 50
+    end
+
+    test "returns rejected for a header field with a line feed and posts nothing",
+         %{pool: pool} do
+      malformed = %{notification() | collapse_id: "session\n1"}
+
+      assert Columba.push(pool, malformed, timeout: 300) ==
+               {:error,
+                %Error{
+                  class: :rejected,
+                  reason: :invalid_notification,
+                  detail: {:invalid_notification, :collapse_id}
                 }}
 
       refute_receive {ScriptedServer, _peer, :request, _request}, 50

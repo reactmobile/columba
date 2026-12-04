@@ -195,8 +195,7 @@ does next:
 | `:connection_down`, `:unresponsive` | `:unconfirmed` | The connection process exited, or gave no answer by the deadline. |
 | `:connection_down` | `:unavailable` | The connection process had exited before the request reached it. |
 | `:max_header_list_size_exceeded`, `:exceeds_window_size` | `:rejected` | The request is larger than the server's HTTP/2 settings admit. |
-| `:invalid_header` | `:rejected` | A notification field sent as a header is no string. `detail` is `{:invalid_header, name}` with the header's name. |
-| `:invalid_notification` | `:rejected` | The pool's service has no request for the notification, and nothing is sent. `detail` is `{:invalid_notification, field}`. `field` names a field of another type than its struct documents, or the payload or message without a JSON encoding. It is `nil` for a notification of another service. |
+| `:invalid_notification` | `:rejected` | The pool's service has no request for the notification, and nothing is sent. `detail` is `{:invalid_notification, field}`. `field` names a field of another type than its struct documents, an APNs header field with a NUL, LF or CR in it or with a space or tab at either end, or the payload or message without a JSON encoding. It is `nil` for a notification of another service. |
 | `:exit` | `:unconfirmed` | A `push_many/3` task exited. `detail` is what it exited with. |
 | `:unrecognized` | by HTTP status | The service answered with an error outside its documented table. |
 
