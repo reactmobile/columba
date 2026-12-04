@@ -134,6 +134,16 @@ defmodule Columba.APNS.PoolTest do
              ]
     end
 
+    test "keeps the signing key out of the spec's printed form", %{opts: opts} do
+      shown =
+        opts
+        |> APNS.child_spec()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      refute shown =~ "PRIVATE KEY"
+      refute shown =~ "ECPrivateKey"
+    end
+
     test "keeps socket option values out of the spec's printed form", %{name: name} do
       certificate =
         {:certificate,

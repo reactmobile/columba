@@ -274,6 +274,15 @@ keep sending the same header.
 A push reads the authorization header and the connection table from ETS and
 talks to one connection process.
 
+## Reports
+
+Supervisor and crash reports print child specs, process state and queued
+messages. The socket options, each request and the authorization header
+cross between a pool's processes as functions, which print without their
+contents. A pool's child spec, the state of its processes and their message
+queues show no private key, authorization header, device token or
+notification body.
+
 ## Telemetry
 
 `Columba.Telemetry` documents every event:

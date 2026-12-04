@@ -84,7 +84,13 @@ Internal modules are `@moduledoc false`. Their roles:
 - A connection option lives in six places: the schema and `@connection_keys`
   in `Columba.Options`, `Connection.config()`, the hand-built configs in
   `connection_test.exs`, `pool_test.exs` and `columba_test.exs`, the defaults
-  assertion in `apns/pool_test.exs`, and the README table.
+  assertion in `apns/pool_test.exs`, and the README table. A duration option
+  takes the `duration` or `silence` validator of `Columba.Options`.
+- `transport_opts` in a hand-built config is a zero-arity function. The
+  `config/2` helper of `connection_test.exs` wraps the keyword it is given.
+- A crash report test corrupts the state with `:sys.replace_state/2`, sends
+  the event that crashes and reads the report with `capture_log/1`. A state
+  test inspects `:sys.get_state/1` with `limit: :infinity`.
 - Run a timing-sensitive test file ten times before committing it.
 - `test/columba/live_test.exs` is tagged `:live` and excluded by default. It
   sends one request to `api.sandbox.push.apple.com` and one to
@@ -98,6 +104,14 @@ Internal modules are `@moduledoc false`. Their roles:
   above `@spec` is flagged: place it above the `defp` it explains.
 - Duration attributes end in their unit (`_ms`, `_s`).
 - Credo flags `list ++ [x]`.
+- `format_status/1` changes the state, queue and reason of a `:gen_statem`
+  terminate report. The stack trace prints as raised, and a `function_clause`
+  frame carries its arguments. Functions keep a value out of all of them.
+- `:erlang.start_timer/4` raises for an absolute time after
+  `:erlang.system_info(:end_time)`. The raise happens outside the callbacks:
+  the process exits with a SASL crash report and logs no terminate report.
+- `receive` waits `0xFFFFFFFF` ms at most and raises `:timeout_value` past
+  it. The `:timeout` of a push and the duration options stay under it.
 - NimbleOptions redacts no nested value. Credential options are `type: :any`,
   validated in the service module, with messages that leave the value out.
 - `:public_key.pkix_test_data/1` needs `digest: :sha256`.

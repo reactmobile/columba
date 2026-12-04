@@ -205,6 +205,17 @@ defmodule Columba.FCM.PoolTest do
       assert is_function(config.authorization.source, 0)
     end
 
+    test "keeps the service account out of the spec's printed form", %{opts: opts} do
+      shown =
+        opts
+        |> FCM.child_spec()
+        |> inspect(limit: :infinity, printable_limit: :infinity)
+
+      refute shown =~ "PRIVATE KEY"
+      refute shown =~ "RSAPrivateKey"
+      refute shown =~ "firebase-adminsdk"
+    end
+
     test "applies the shared defaults", %{opts: opts} do
       config = pool_config(opts)
 
