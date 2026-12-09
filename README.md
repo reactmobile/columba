@@ -348,7 +348,9 @@ field.
 `Columba.Telemetry.attach_default_logger/0` logs the connection and
 authorization events. Each line is a fixed message such as
 `[Columba] connection down`, and its values (`pool`, `slot`, `host`, `port`,
-`reason`, `duration_ms`, …) are Logger metadata.
+`reason`, `duration_ms`, …) are Logger metadata. A connection going down
+logs at `:warning`, except one a GOAWAY closed with no in-flight or queued
+requests, which logs at `:info`.
 
 ## Development
 

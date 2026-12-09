@@ -89,6 +89,24 @@ defmodule Columba.TelemetryTest do
                @dialed <> " reason=:closed in_flight=1 queued=0"
   end
 
+  test "logs a connection a GOAWAY closed without failed requests at info" do
+    metadata = Map.put(@connection, :reason, :goaway)
+    log = logged([:columba, :connection, :down], %{in_flight: 0, queued: 0}, metadata)
+
+    assert log =~
+             "[info] [Columba] connection down " <>
+               @dialed <> " reason=:goaway in_flight=0 queued=0"
+  end
+
+  test "logs a connection a GOAWAY closed with failed requests as a warning" do
+    metadata = Map.put(@connection, :reason, :goaway)
+    log = logged([:columba, :connection, :down], %{in_flight: 0, queued: 3}, metadata)
+
+    assert log =~
+             "[warning] [Columba] connection down " <>
+               @dialed <> " reason=:goaway in_flight=0 queued=3"
+  end
+
   test "logs an authorization refresh with its lifetime" do
     metadata = %{pool: MyApp.FCM, lifetime: 3_600_000}
     log = logged([:columba, :authorization, :refresh], %{duration: native(212)}, metadata)
