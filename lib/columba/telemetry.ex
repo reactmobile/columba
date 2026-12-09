@@ -129,8 +129,10 @@ defmodule Columba.Telemetry do
   @doc """
   Attaches a handler that logs connection and authorization events.
 
-  A connection coming up, a drain and an authorization refresh are logged at
-  `:info`. A failed dial, a connection going down, a failed credential source
+  A connection coming up, a drain, an authorization refresh and a connection
+  a GOAWAY closed with no failed requests are logged at `:info`.
+
+  A failed dial, any other connection going down, a failed credential source
   and an expired authorization are logged at `:warning`.
   """
   @spec attach_default_logger() :: :ok | {:error, :already_exists}
@@ -169,6 +171,17 @@ defmodule Columba.Telemetry do
       |> detailed(metadata)
 
     Logger.info("[Columba] connection draining", fields)
+  end
+
+  def log(
+        [:columba, :connection, :down],
+        %{in_flight: 0, queued: 0} = measurements,
+        %{reason: :goaway} = metadata,
+        _config
+      ) do
+    fields = closing(measurements, metadata)
+
+    Logger.info("[Columba] connection down", fields)
   end
 
   def log([:columba, :connection, :down], measurements, metadata, _config) do
